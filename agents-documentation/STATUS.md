@@ -35,6 +35,14 @@ later session at their request.
 6. Lab verification with new test users (plan section "Lab verification").
    The lab client's evaluation expires on 2026-12-27; check
    `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` for dates first.
+7. **Sample contact (the human, 2026-12-05; do it whenever this repo is
+   next edited):** in `../ozo-ad-manage-directory-objects-EXAMPLE.json`
+   (around `:15`), replace the contact "William Gates" with "Avery Example",
+   `aexample@contoso.com`, `+1-206-555-0100`, matching OZO-Lab's
+   configuration (OZO-Lab DECISIONS.md D10). Why: Lawra rated a famous real
+   person's name at Microsoft's example domain a low risk, and
+   `555-0100` to `555-0199` is the range reserved for fiction. Check the
+   README and tests for the old values too.
 
 ## Done but unverified
 

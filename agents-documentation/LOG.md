@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-05 (note from the OZO Lab rework)
+
+- Agents: consultant (note only; no work on this repo)
+- Added next step 7: replace the "William Gates" sample contact in the example JSON, as decided for OZO-Lab.
+
 ## 2026-12-03
 
 - Created and published the `password-expiry` branch.
