@@ -11,11 +11,11 @@
     ],
     "ADContacts":[
         {
-            "FirstName":"William",
-            "LastName":"Gates",
-            "EmailAddress":"wgates@contoso.com",
+            "FirstName":"Avery",
+            "LastName":"Example",
+            "EmailAddress":"aexample@contoso.com",
             "Path":"OU=External Contacts,DC=contoso,DC=com",
-            "TelephoneNumber":"+1-206-555-6738"
+            "TelephoneNumber":"+1-206-555-0100"
         }
     ],
     "ADDefaultObjectsOUs":{
@@ -27,7 +27,14 @@
             "Name":"IT AD Delegates",
             "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
             "Scope":1,
-            "Groups":[]
+            "Groups":[
+                "IT GPO Delegates",
+                "IT Groups Delegates",
+                "IT People Delegates",
+                "IT Servers Delegates",
+                "IT Service Accounts Delegates",
+                "IT Workstations Delegates"
+            ]
         },
         {
             "Name":"IT Servers Local Administrators",
@@ -88,19 +95,6 @@
             "Path":"OU=Domain Groups,DC=contoso,DC=com",
             "Scope":1,
             "Groups":[]
-        },
-        {
-            "Name":"IT AD Delegates",
-            "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[
-                "IT GPO Delegates",
-                "IT Groups Delegates",
-                "IT People Delegates",
-                "IT Servers Delegates",
-                "IT Service Accounts Delegates",
-                "IT Workstations Delegates"
-            ]
         }
     ],
     "ADGroupPolicyObjects":[
@@ -162,10 +156,6 @@
         },
         {
             "Name":"IT",
-            "Path":"OU=Groups,DC=contoso,DC=com"
-        },
-        {
-            "Name":"IT",
             "Path":"OU=People,DC=contoso,DC=com"
         },
         {
@@ -181,6 +171,9 @@
             "Path":"OU=Workstations,DC=contoso,DC=com"
         }
     ],
+    "ADUserDefaults":{
+        "PasswordNeverExpires":false
+    },
     "ADUsers":[
         {
             "Surname":"Martinez",
@@ -220,6 +213,7 @@
             "Title":"IT Workstation Engineer",
             "EmployeeID":232908,
             "SamAccountName":"drichards",
+            "PasswordNeverExpires":true,
             "Password":"b)q0iC5!:Bu@_[F$",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[

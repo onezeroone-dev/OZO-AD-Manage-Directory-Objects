@@ -1,0 +1,170 @@
+<#
+    .SYNOPSIS
+    Support functions for the OZO-AD-Manage-Directory-Objects unit tests.
+    .DESCRIPTION
+    Dot-source this script in a BeforeAll block, then call Initialize-OZOTest there, Reset-OZOTestState in BeforeEach and Remove-OZOTest in AfterAll.
+
+    The tests run the script file itself, #Requires lines included, against fake modules that Initialize-OZOTest writes under the Pester TestDrive. Five safeguards keep a test from reaching a real domain: the support script and the runner refuse an elevated session; module autoloading is off while the tests run, so a command with no fake fails instead of loading the real module; Invoke-OZOScript refuses to run unless every fake command is the one PowerShell would call; a test checks that the script calls no command that isn't a fake or an allowed built-in; and the fake Export-Excel refuses any path outside the TestDrive.
+#>
+
+# Parameters
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The fake modules and the tests share one fake directory; it is removed in AfterAll.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helpers; they change only test state and the TestDrive.')]
+Param ()
+
+# Determine if the session is elevated
+If ((New-Object -TypeName Security.Principal.WindowsPrincipal -ArgumentList ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -eq $true) {
+    # Session is elevated; throw, so no test runs where a fake that failed to load could reach a real domain
+    throw "Run the unit tests in a session that isn't elevated. They use fake modules and never need Administrator rights."
+}
+
+# List the fake modules and their commands
+$script:OZOTestModules = [Ordered]@{
+    ActiveDirectory = @("Get-ADDomain", "Get-ADOrganizationalUnit", "Get-ADComputer", "Get-ADGroup", "Get-ADUser", "Get-ADObject", "New-ADOrganizationalUnit", "New-ADComputer", "New-ADObject", "New-ADGroup", "New-ADUser", "Add-ADGroupMember", "Move-ADObject")
+    GroupPolicy     = @("Get-GPO", "New-GPO", "New-GPLink")
+    ImportExcel     = @("Export-Excel")
+    OZO             = @("Get-OZO8601Date")
+    OZOLogger       = @("New-OZOLogger")
+}
+# List the commands that change the directory
+$script:OZOTestChanges = @($script:OZOTestModules.Values | ForEach-Object { $_ } | Where-Object { $_ -match '^(New|Add|Move)-' -and $_ -ne "New-OZOLogger" })
+
+# Initialize-OZOTest function
+Function Initialize-OZOTest {
+    # Set the paths
+    $script:ScriptPath = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "..\..\ozo-ad-manage-directory-objects.ps1")).ProviderPath
+    $script:ExamplePath = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "..\..\ozo-ad-manage-directory-objects-EXAMPLE.json")).ProviderPath
+    $script:Root = (Get-Item -LiteralPath $TestDrive).FullName
+    $script:ModuleRoot = Join-Path -Path $script:Root -ChildPath "Modules"
+    # Write the fake modules
+    ForEach ($Name in $script:OZOTestModules.Keys) {
+        $Folder = Join-Path -Path $script:ModuleRoot -ChildPath $Name
+        $null = New-Item -ItemType Directory -Path $Folder -Force
+        Copy-Item -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "OZOTestFakes.psm1") -Destination (Join-Path -Path $Folder -ChildPath ($Name + ".psm1"))
+        New-ModuleManifest -Path (Join-Path -Path $Folder -ChildPath ($Name + ".psd1")) -RootModule ($Name + ".psm1") -ModuleVersion "99.0.0" -FunctionsToExport $script:OZOTestModules[$Name] -CompatiblePSEditions Desktop, Core
+    }
+    # Put the fake modules first, turn autoloading off and load them
+    $script:OldModulePath = $env:PSModulePath
+    $script:OldAutoLoading = Get-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    $env:PSModulePath = $script:ModuleRoot + ";" + $env:PSModulePath
+    Import-Module -Name Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility, Microsoft.PowerShell.Security
+    $global:PSModuleAutoLoadingPreference = "None"
+    Reset-OZOTestState
+    ForEach ($Name in $script:OZOTestModules.Keys) {
+        Import-Module -Name (Join-Path -Path $script:ModuleRoot -ChildPath ($Name + "\" + $Name + ".psd1")) -Global -Force
+    }
+}
+
+# Remove-OZOTest function
+Function Remove-OZOTest {
+    Remove-Module -Name @($script:OZOTestModules.Keys) -Force -ErrorAction SilentlyContinue
+    $env:PSModulePath = $script:OldModulePath
+    # Determine if the preference was set before the tests
+    If ($null -eq $script:OldAutoLoading) {
+        Remove-Variable -Name PSModuleAutoLoadingPreference -Scope Global -ErrorAction SilentlyContinue
+    } Else {
+        $global:PSModuleAutoLoadingPreference = $script:OldAutoLoading
+    }
+    Remove-Variable -Name OZOTestState -Scope Global -ErrorAction SilentlyContinue
+}
+
+# Reset-OZOTestState function
+Function Reset-OZOTestState {
+    # Existing holds "class:name" for each object in the fake directory, Failures holds an error message for each "command" or "command|target" that must fail
+    $global:OZOTestState = [PSCustomObject]@{
+        Existing  = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+        Failures  = @{}
+        Calls     = [System.Collections.Generic.List[PSCustomObject]]::new()
+        Log       = [System.Collections.Generic.List[PSCustomObject]]::new()
+        Sheets    = @{}
+        Container = @()
+        SafeRoot  = $script:Root
+        CallFile  = $null
+    }
+}
+
+# Assert-OZOTestSafe function; throws if PowerShell would call anything but a fake
+Function Assert-OZOTestSafe {
+    ForEach ($Name in $script:OZOTestModules.Keys) {
+        ForEach ($Command in $script:OZOTestModules[$Name]) {
+            $Found = Get-Command -Name $Command -ErrorAction SilentlyContinue
+            If ($null -eq $Found -or $null -eq $Found.Module -or $Found.Module.ModuleBase.StartsWith($script:ModuleRoot + "\", [StringComparison]::OrdinalIgnoreCase) -eq $false) {
+                throw ("Refusing to run the script: " + $Command + " is not the fake command.")
+            }
+        }
+    }
+}
+
+# New-OZOTestFolder function; writes a configuration to a new folder under the TestDrive and returns the folder
+Function New-OZOTestFolder ([Object]$Configuration, [String]$FileName = "config.json") {
+    $Folder = Join-Path -Path $script:Root -ChildPath ("run-" + [Guid]::NewGuid().Guid)
+    $null = New-Item -ItemType Directory -Path $Folder
+    # A string is written as it is; anything else is written as JSON
+    $Text = If ($Configuration -is [String]) { $Configuration } Else { ConvertTo-Json -InputObject $Configuration -Depth 10 }
+    Set-Content -LiteralPath (Join-Path -Path $Folder -ChildPath $FileName) -Value $Text
+    return $Folder
+}
+
+# Invoke-OZOScript function; runs the script in this session and returns what happened
+Function Invoke-OZOScript ([Object]$Configuration, [Hashtable]$Arguments = @{}) {
+    Assert-OZOTestSafe
+    $Folder = New-OZOTestFolder -Configuration $Configuration
+    $Splat = @{ Configuration = (Join-Path -Path $Folder -ChildPath "config.json"); OutDir = $Folder }
+    ForEach ($Key in $Arguments.Keys) { $Splat[$Key] = $Arguments[$Key] }
+    $Output = @()
+    $Crash = $null
+    $global:LASTEXITCODE = 0
+    Try {
+        $Output = @(& $script:ScriptPath @Splat)
+    } Catch {
+        # The script must never throw; the tests check that Crash is empty
+        $Crash = $_
+    }
+    return [PSCustomObject]@{
+        ExitCode = $global:LASTEXITCODE
+        Crash    = $Crash
+        Output   = $Output
+        Calls    = $global:OZOTestState.Calls
+        Changes  = @($global:OZOTestState.Calls | Where-Object { $script:OZOTestChanges -contains $_.Command })
+        Log      = $global:OZOTestState.Log
+        Sheets   = $global:OZOTestState.Sheets
+        Files    = @(Get-ChildItem -LiteralPath $Folder -Filter "*.xlsx")
+    }
+}
+
+# Invoke-OZOChild function; runs a copy of the script with -File in a new process of the same PowerShell and returns what happened
+Function Invoke-OZOChild ([Object]$Configuration, [String[]]$Arguments = @(), [Hashtable]$State = @{}, [Switch]$DefaultConfiguration) {
+    Assert-OZOTestSafe
+    $Folder = New-OZOTestFolder -Configuration $Configuration -FileName "ozo-ad-manage-directory-objects.json"
+    $Copy = Join-Path -Path $Folder -ChildPath "ozo-ad-manage-directory-objects.ps1"
+    Copy-Item -LiteralPath $script:ScriptPath -Destination $Copy
+    $Saved = @{ Existing = @(); Failures = @{}; SafeRoot = $script:Root; CallFile = (Join-Path -Path $Folder -ChildPath "calls.txt") }
+    ForEach ($Key in $State.Keys) { $Saved[$Key] = $State[$Key] }
+    $StateFile = Join-Path -Path $Folder -ChildPath "state.json"
+    ConvertTo-Json -InputObject $Saved -Depth 5 | Set-Content -LiteralPath $StateFile
+    $Launch = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $Copy, "-OutDir", $Folder)
+    If ($DefaultConfiguration -eq $false) { $Launch += @("-Configuration", (Join-Path -Path $Folder -ChildPath "ozo-ad-manage-directory-objects.json")) }
+    $Launch += $Arguments
+    $env:OZO_TEST_STATE = $StateFile
+    Try {
+        $Text = @(& (Get-Process -Id $PID).Path @Launch 2>&1 | ForEach-Object { [String]$_ }) -join "`n"
+        $ExitCode = $LASTEXITCODE
+    } Finally {
+        $env:OZO_TEST_STATE = $null
+    }
+    $Calls = @(If (Test-Path -LiteralPath $Saved.CallFile) { Get-Content -LiteralPath $Saved.CallFile })
+    return [PSCustomObject]@{
+        ExitCode = $ExitCode
+        Text     = $Text
+        Calls    = $Calls
+        Changes  = @($Calls | Where-Object { $script:OZOTestChanges -contains ($_ -split '\|')[0] })
+        Files    = @(Get-ChildItem -LiteralPath $Folder -Filter "*.xlsx")
+    }
+}
+
+# New-OZOTestUser function; returns a user entry, with any keys in Extra added
+Function New-OZOTestUser ([String]$SamAccountName = "mmartinez", [Hashtable]$Extra = @{}) {
+    $User = @{ SamAccountName = $SamAccountName; GivenName = "Mae"; Surname = "Martinez"; Password = "S3cret-Canary!"; Path = "OU=People,DC=contoso,DC=com" }
+    ForEach ($Key in $Extra.Keys) { $User[$Key] = $Extra[$Key] }
+    return $User
+}

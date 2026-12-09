@@ -17,7 +17,7 @@ supersedes the old one, and note that in the old entry.
   to the accounts it manages, opt-in, and named after the AD flag it sets.
 - **Revisit if:** the human wants a domain-policy option (plan Q2).
 
-## D2: Branch for the work (2026-12-03)
+## D2: Branch for the work (2026-12-03; superseded by D5)
 
 - **Decision:** work on `password-expiry`, published to origin. The human
   squash-merges to main.
@@ -48,3 +48,48 @@ supersedes the old one, and note that in the old entry.
   Acting on existing objects needs more thought, so it is a possible 2.0.0
   topic.
 - **Revisit if:** work on a 2.0.0 that manages existing objects begins.
+
+## D5: Scope of 1.0.0 (2026-12-09)
+
+- **Decision (the human):** implement everything in the plan and release **1.0.0**;
+  exit 1 on any failure; the example stops granting delegates control of the two
+  default domain policies. The consultant works independently and decides details.
+- **Common design (both AD scripts, the consultant):**
+  - Follow OZO-PowerShell-Script-Template: header, licence notice, strict mode,
+    `OZOMain` taking the script's `$PSCmdlet`, a `Success` property, `exit 1`.
+  - `-WhatIf`/`-Confirm`: our own `ShouldProcess` around every change and the
+    Excel report. Default `ConfirmImpact`, never `High`: prompts would stall
+    unattended runs. Under `-WhatIf` the checks still run and each row's message
+    says it would be done.
+  - Exit 1 when the configuration or environment is invalid, any row fails, or
+    the report can't be written. "Already exists; skipping" is success. One
+    bad row never stops the others, and the report is always written.
+  - New opt-in `-PassThru` writes the result objects to the pipeline.
+  - `#Requires` lists every module used and nothing else; modules on the
+    Gallery stay out of `.EXTERNALMODULEDEPENDENCIES` (it makes
+    `Install-Script` skip them), RSAT modules (not on the Gallery) go in it.
+    Minimum versions OZO 1.9.1, OZOLogger 1.2.1 and ImportExcel 7.8.10 (the
+    human, 2026-12-09); the RSAT modules stay unversioned.
+  - Existing JSON configurations and parameters keep working.
+  - Pester suite: `Tests/Unit` + `Tests/Invoke-UnitTests.ps1` (model:
+    OZO-Lab-Create-VMs), passing on PowerShell 7 and 5.1 without RSAT, each bug
+    with a test that fails on the 0.0.2 code.
+- **This script:** the password-expiry plan (D1, D4) plus:
+  - **Verified on the lab DC, 2026-12-09:** `Get-ADComputer -Identity` throws for
+    `$null` *and* for a computer that doesn't exist, whatever `-ErrorAction` says,
+    so any `ADComputers` entry crashed the script; `(Get-ADDomain).Name` is
+    `contoso`, so UPNs were `user@contoso`: use `DNSRoot`.
+  - Only "not found" (`ADIdentityNotFoundException`) leads to creating an
+    object; any other lookup error is a failed row.
+  - No `ADDefaultObjectsOUs` (or no `Users`/`Groups` key): don't move those
+    objects. Move errors are logged and fail the run, but never crash it.
+  - New users also get `GivenName`, `Surname`, `DisplayName`, and `Title`,
+    `Division` and `EmployeeID` (as a string) when the JSON has them.
+  - Group nesting is a second pass, for groups created in this run only, so a
+    parent may come later in the file and a duplicate entry's parents count.
+    Groups that existed before the run aren't touched.
+  - Failed group adds and GPO links make the row fail. Existing OUs, groups and
+    users get the same "already exists; skipping" message as the others.
+  - README drops OZOAD and OZOFiles (unused).
+- **Supersedes:** the version (0.1.0) in D1's plan, and D2 (the branch is now
+  `development`).

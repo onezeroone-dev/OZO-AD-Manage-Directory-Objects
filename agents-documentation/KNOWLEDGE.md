@@ -5,9 +5,10 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 
 ## Environment and commands
 
-- **No automated tests exist yet** (2026-12-03). Once the Pester suite from
-  the password expiry plan exists, put its exact command here and in
-  `../README.md`.
+- **Unit tests** (no domain or RSAT needed, unelevated), from the repo root:
+  `pwsh -NoProfile -File .\Tests\Invoke-UnitTests.ps1` and
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1`.
+  They read the comment-based help, so a help edit needs a test run.
 - The script needs the ActiveDirectory and GroupPolicy modules (RSAT) and
   a live domain to run for real. Real runs belong in the OZO AD Lab
   (`~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`). **Inferred** from the
@@ -23,9 +24,9 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
   the code, 2026-12-03.
 - Objects that already exist are skipped, not updated. **Verified** by
   reading the code.
-- The script's last line runs `[OZOMain]::new(...)`, so dot-sourcing the
-  script runs it. Tests must load the classes another way. **Verified** by
-  reading the code.
+- The unit tests run the real script file in a child process against fake
+  modules on TestDrive; an AST test allows only fakes and harmless
+  built-ins. **Verified** 2026-12-09.
 - The OZO AD Lab installs the latest Gallery release during its DC build
   and uses `OZO-AD-Lab/Builds/Server/OZO AD Lab/ozo-ad-lab-configuration.json`,
   which also holds keys for `ozo-ad-manage-delegations`. **Verified**
@@ -61,3 +62,27 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
   without the `pwdLastSet` workaround. **Hypothesis**, no longer needed by
   the plan (existing users are skipped, DECISIONS.md D4). It matters only
   for a possible 2.0.0 (PLAN.md M4).
+
+## Lab run (2026-12-09, Verified on the lab DC, Windows PowerShell 5.1)
+
+| Run | Exit | Directory objects | GPOs |
+|---|---|---|---|
+| Before | | 257 | 2 |
+| OZO Lab configuration, `-WhatIf` | 0 | 257, no report | 2 |
+| The same, for real | 0 | 479 | 26 |
+| The same again | 0 | 479 | 26 |
+| Edge cases (missing parent OU, bad link, unknown group, rejected password) | 1 | 495, report written | 28 |
+
+Also right: UPN `@contoso.com`, computer `t100pc$`, title, division and
+employee ID, `PasswordNeverExpires` from default, override and absent, a
+parent group later in the file, a duplicate entry's parents, and an OU named
+`Sales, EMEA`. The "already exists" messages weren't seen, because a
+PowerShell Direct session isn't interactive and prints no table.
+
+## Mutants (Pshelly, 2026-12-09, all killed; not yet Contesta's)
+
+noshould (no `SetShouldExit`), notfound-always (every lookup error counts as
+not found), json-leak (parse error text logged), nest-existing (nests groups
+that already existed), dnsroot (UPN from `Name`), nodefault (no
+`ADUserDefaults`), truthy (`$false` expiry dropped), move-nogate (moves skip
+`ShouldProcess`), default-cfg, pwd-leak, noexit, movefail.

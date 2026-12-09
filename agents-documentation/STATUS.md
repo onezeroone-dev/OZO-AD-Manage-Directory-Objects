@@ -1,53 +1,49 @@
 # Status: resume here
 
-Last handoff: 2026-12-03
+Last handoff: 2026-12-09
 
-The project has a draft plan to add an operator-controlled password expiry
-directive to the JSON configuration, and to fix six pre-existing issues on
-the same branch:
-[plans/ozo-ad-manage-directory-objects-password-expiry-plan-1.md](plans/ozo-ad-manage-directory-objects-password-expiry-plan-1.md).
-The human answered its open questions on 2026-12-03
-([DECISIONS.md](DECISIONS.md) D4). The directive applies only to users the
-script creates, and existing objects stay untouched. No code has been
-written. Work happens on the `password-expiry` branch. The project has
-**no automated tests**, which is a critical gap, and the plan includes a
-Pester suite.
+**1.0.0 is built on `development`** (Pshelly): the password expiry directive,
+every fix in the plan and [DECISIONS.md](DECISIONS.md) D5. Unit tests:
+**126/126 on PowerShell 7 and 5.1**, PSScriptAnalyzer clean. **Proven on the
+lab DC** (2026-12-09; results in [KNOWLEDGE.md](KNOWLEDGE.md), "Lab run").
+Not yet reviewed by PaulBlart, Commela, Lawra or Contesta. Release it
+together with OZO-AD-Manage-Delegations 1.0.0.
 
 ## Blocker
 
-The human hasn't approved the revised plan yet. Coding is deferred to a
-later session at their request.
+None.
 
 ## Next steps
 
-1. Ask the human to approve the revised plan, then mark it Selected in
-   [PLAN.md](PLAN.md) and in the plan's status line.
-2. Build the Pester suite skeleton under `tests/` (AST-loaded classes,
-   stubbed AD cmdlets) and get one test passing for today's behaviour
-   (no directive → `New-ADUser` parameters unchanged), before changing any
-   code.
-3. Implement the plan's "Code changes" and "Documentation" sections, and add
-   the feature's test cases.
-4. Fix the plan's pre-existing issues, one regression test each. Ask Pshelly
-   to confirm each issue first.
-5. Run Pshelly and Commela reviews in parallel, as the plan's "Reviews"
-   section describes. Fix their findings.
-6. Lab verification with new test users (plan section "Lab verification").
-   The lab client's evaluation expires on 2026-12-27; check
-   `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` for dates first.
-7. **Sample contact (the human, 2026-12-05; do it whenever this repo is
-   next edited):** in `../ozo-ad-manage-directory-objects-EXAMPLE.json`
-   (around `:15`), replace the contact "William Gates" with "Avery Example",
-   `aexample@contoso.com`, `+1-206-555-0100`, matching OZO-Lab's
-   configuration (OZO-Lab DECISIONS.md D10). Why: Lawra rated a famous real
-   person's name at Microsoft's example domain a low risk, and
-   `555-0100` to `555-0199` is the range reserved for fiction. Check the
-   README and tests for the old values too.
+1. **Fix: a rejected password hides a half-made account.** When AD refuses a
+   password, `New-ADUser` fails but leaves a **disabled** account (Verified in
+   the lab: `t100c`). The next run finds it and calls it "already exists", a
+   success. Decide the fix with Pshelly (for example, remove an account this
+   run just created, or say so in the row's message), failing test first.
+2. Pshelly: fix anything the reviews find. Reviews, in order: PaulBlart
+   (including plaintext passwords in the JSON, and module logging of
+   `ConvertFrom-Json` input), then Commela (help, README, CHANGELOG, agent
+   credits; help edits need a test run, and `.NOTES` must end "for details."),
+   then Lawra (README has no Trademarks section).
+3. Contesta: audit and official run, once the editing is finished. Pshelly's
+   12 mutants, all killed: noshould, notfound-always, json-leak,
+   nest-existing, dnsroot, nodefault, truthy, move-nogate, default-cfg,
+   pwd-leak, noexit, movefail (meanings in KNOWLEDGE.md).
+4. The human: `merge-release`, then publish with OZO-Publish-PowerShell 2.0.0
+   (the Gallery still has 0.0.1). Remind them about the Unified AD JSON
+   Schema page on onezeroone.dev.
+5. Then OZO Lab: raise its pins and set `ADUserDefaults.PasswordNeverExpires`
+   (the global project's STATUS).
 
 ## Done but unverified
 
-- Nothing executable has changed.
+- Not run on a real domain: `-Confirm` prompts; PowerShell 7 (GroupPolicy is
+  probably refused by `#Requires` there, so the README's "5.1 or later" may
+  need to say 5.1 only); a nested OU whose name needs escaping as a `Path`
+  other than `Sales, EMEA`, which works.
 
 ## Open questions
 
-- None. Q1–Q3 are answered in DECISIONS.md D4.
+- Windows PowerShell 5.1 reads BOM-less UTF-8 JSON as ANSI, which garbles
+  accented names. Reading as UTF-8 would break ANSI files. Leave it, or
+  document "save as UTF-8 with BOM"? (Same question in Delegations.)

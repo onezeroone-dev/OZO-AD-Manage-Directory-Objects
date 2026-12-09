@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-09
+
+- Agents: consultant, Pshelly
+- The human approved everything in the plan, targeting 1.0.0 (D5), and asked for current Gallery module versions as minimums.
+- Pshelly built 1.0.0 and its tests; the consultant ran it on the lab DC. It worked; one bug found (a rejected password leaves a disabled account).
+- Reviews deferred at the human's token limit.
+
 ## 2026-12-05 (note from the OZO Lab rework)
 
 - Agents: consultant (note only; no work on this repo)

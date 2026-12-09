@@ -38,3 +38,11 @@ Approved plans are kept in [plans/](plans/), named
 - New JSON elements are documented in `../README.md` and the example JSON,
   and the human is reminded about the Unified AD JSON Schema page on
   onezeroone.dev.
+
+## Contributors
+
+Agents who have worked on this project. Each handoff adds anyone new.
+Commela builds the root README credits from this list.
+
+- Claude (consultant): planning, coordination, lab runs
+- Pshelly: the 1.0.0 rewrite and the test suite
