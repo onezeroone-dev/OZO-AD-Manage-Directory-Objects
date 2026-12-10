@@ -117,3 +117,16 @@ from these descriptions.
   late-nosafe, late-nofail (replaces movefail).
 - **Report:** cell-raw, cell-passthru, cell-link.
 - **One DC:** dc-password, dc-dynamic, dc-noname, dc-lostserver.
+
+## Contesta's audit (2026-12-09): green and sound, 195/195
+
+Killed: A1-A7 (accounts), B1-B5 (one DC), C1-C7 (exit codes; C1-C3 the
+session guard), D1-D5, D7-D11, D13, D14 (JSON; D1, D3, D13 and D14 only on
+5.1), E1-E3, E5-E7, E9, E11, E12, E14 (late errors and report), F1-F3
+(declined prompts), G1-G3, G6-G12, G14, G17, G18 (objects; G9 on 7 only),
+N1-N4 (prompts and unexpected errors). Survived, low: E4, E10, E13 (log line,
+console table, several messages), G4, G5 (numeric values), G15 (default
+OutDir), G19 (wording). Equivalent: B6, D6, D12, E8, G16.
+
+`-Confirm` on a script run with `-File` also makes module functions prompt; in
+a new runspace it doesn't. **Verified** (Pshelly); the cause is Inferred.

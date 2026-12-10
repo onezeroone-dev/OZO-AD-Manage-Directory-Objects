@@ -1,49 +1,49 @@
 # Status: resume here
 
-Last handoff: 2026-12-09
+Last handoff: 2026-12-09 (second session)
 
-**1.0.0 is built on `development`** (Pshelly): the password expiry directive,
-every fix in the plan and [DECISIONS.md](DECISIONS.md) D5. Unit tests:
-**126/126 on PowerShell 7 and 5.1**, PSScriptAnalyzer clean. **Proven on the
-lab DC** (2026-12-09; results in [KNOWLEDGE.md](KNOWLEDGE.md), "Lab run").
-Not yet reviewed by PaulBlart, Commela, Lawra or Contesta. Release it
-together with OZO-AD-Manage-Delegations 1.0.0.
+**1.0.0 is finished and ready for `merge-release`**, once the human has
+answered the questions below. Contesta: **green and sound, 195/195** on
+PowerShell 7 and Windows PowerShell 5.1. PaulBlart: clear to release. Lawra:
+no blocker. Commela's documentation is done. Proven on the lab DC
+([KNOWLEDGE.md](KNOWLEDGE.md), "Lab run 2"). Release it together with
+[OZO-AD-Manage-Delegations](https://github.com/onezeroone-dev/OZO-AD-Manage-Delegations)
+1.0.0.
 
 ## Blocker
 
-None.
+None in this repo. Delegations 1.0.0 waits on one decision by the human.
 
 ## Next steps
 
-1. **Fix: a rejected password hides a half-made account.** When AD refuses a
-   password, `New-ADUser` fails but leaves a **disabled** account (Verified in
-   the lab: `t100c`). The next run finds it and calls it "already exists", a
-   success. Decide the fix with Pshelly (for example, remove an account this
-   run just created, or say so in the row's message), failing test first.
-2. Pshelly: fix anything the reviews find. Reviews, in order: PaulBlart
-   (including plaintext passwords in the JSON, and module logging of
-   `ConvertFrom-Json` input), then Commela (help, README, CHANGELOG, agent
-   credits; help edits need a test run, and `.NOTES` must end "for details."),
-   then Lawra (README has no Trademarks section).
-3. Contesta: audit and official run, once the editing is finished. Pshelly's
-   12 mutants, all killed: noshould, notfound-always, json-leak,
-   nest-existing, dnsroot, nodefault, truthy, move-nogate, default-cfg,
-   pwd-leak, noexit, movefail (meanings in KNOWLEDGE.md).
-4. The human: `merge-release`, then publish with OZO-Publish-PowerShell 2.0.0
-   (the Gallery still has 0.0.1). Remind them about the Unified AD JSON
-   Schema page on onezeroone.dev.
-5. Then OZO Lab: raise its pins and set `ADUserDefaults.PasswordNeverExpires`
-   (the global project's STATUS).
+1. Ask the human the open questions below, and make any change they choose
+   (Pshelly, failing test first; then Contesta reruns).
+2. `merge-release`. Set the CHANGELOG's 1.0.0 dates (2026-Dec-09) to the
+   release date. Merge and tag on GitHub **before** publishing, because the
+   Gallery page links to `main`.
+3. The human publishes with OZO-Publish-PowerShell 2.0.0 (the Gallery has
+   0.0.1). Then update the Unified AD JSON Schema page on onezeroone.dev.
+4. The human, optional: the GitHub description ("users and groups") is out of
+   date; Lawra suggests "Creates Active Directory objects from a JSON
+   configuration file." The remote branch `password-expiry` can be deleted if
+   nothing on it is needed.
+5. OZO Lab raises its pins (the global project's STATUS).
 
 ## Done but unverified
 
-- Not run on a real domain: `-Confirm` prompts; PowerShell 7 (GroupPolicy is
-  probably refused by `#Requires` there, so the README's "5.1 or later" may
-  need to say 5.1 only); a nested OU whose name needs escaping as a `Path`
-  other than `Sales, EMEA`, which works.
+- `-Confirm` answered by hand in a real console (tested with a scripted host).
+- A domain with several domain controllers, or a site whose nearest one is
+  read-only (DECISIONS.md D6).
 
-## Open questions
+## Open questions for the human
 
-- Windows PowerShell 5.1 reads BOM-less UTF-8 JSON as ANSI, which garbles
-  accented names. Reading as UTF-8 would break ANSI files. Leave it, or
-  document "save as UTF-8 with BOM"? (Same question in Delegations.)
+1. **PowerShell 7:** 1.0.0 can't run there, because `#Requires` can't find
+   GroupPolicy. 0.0.x didn't require it, so it may have run there (untested).
+   Accept (the consultant's suggestion; the CHANGELOG says so)?
+2. **`ADDefaultObjectsOUs`** moves everything in `CN=Users`, including krbtgt
+   and Domain Admins. Documented. Skip the built-in privileged ones?
+   Suggestion: leave as documented.
+3. **Initial passwords** aren't forced to change at first logon. Suggestion:
+   an opt-in key in 1.1.0.
+4. **The README credits** say the human "directed and reviewed all of this
+   work". Right?
