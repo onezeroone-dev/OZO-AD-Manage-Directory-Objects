@@ -22,11 +22,15 @@
     .SYNOPSIS
     Creates Active Directory objects from a JSON configuration file.
     .DESCRIPTION
-    The ozo-ad-manage-directory-objects script reads a JSON configuration file and creates the organizational units, computers, contacts, groups, empty Group Policy objects and users that it defines, in that order. It then adds each group that it created to its parent groups, and moves the users and groups in the domain's Users container to the organizational units named in ADDefaultObjectsOUs, if any. It is designed for a new, empty directory: an object that already exists is skipped and never changed.
+    The ozo-ad-manage-directory-objects script reads a JSON configuration file and creates the organizational units, computers, contacts, groups, empty Group Policy objects (GPOs) and users that it defines, in that order. It then adds each group that it created to its parent groups, and moves the users and groups in the domain's Users container to the organizational units named in ADDefaultObjectsOUs, if any. It is designed for a new, empty directory: an object that already exists is skipped and isn't updated.
 
-    By default, the passwords of the users that the script creates expire as the domain's policy says. Set PasswordNeverExpires to true or false in the configuration's ADUserDefaults object to choose for every new user, or in an ADUsers entry to choose for that user; the user's own value wins. Passwords that never expire suit labs and service accounts, not people's accounts in production.
+    Warning: ADDefaultObjectsOUs moves every user and group in the Users container, including Administrator, krbtgt and Domain Admins. GPOs linked to the target organizational unit then apply to Administrator. AdminSDHolder protects Domain Admins and similar groups from delegated permissions, but not others, such as Group Policy Creator Owners and DnsAdmins, so don't delegate group permissions on that organizational unit.
 
-    Each entry in the configuration becomes one row in an Excel (.xlsx) report that has one worksheet for each kind of object and shows each object's name, whether it succeeded, and any messages. One entry that fails doesn't stop the others. The script exits with code 1 if the configuration or the environment is invalid, any entry fails, a default object can't be moved, or the report can't be written. An object that already exists isn't a failure.
+    By default, the passwords of the users that the script creates expire as the domain's policy says. Set PasswordNeverExpires to true or false in the configuration's ADUserDefaults object to choose for every new user, or in an ADUsers entry to choose for that user; the user's own value wins. Passwords that never expire suit labs and service accounts, not people's accounts in production. New users aren't asked to change their password when they first sign in.
+
+    If Active Directory rejects a new user's password, the script removes the account that it just made, and the next run can try again. If the account can't be removed, the message says that a disabled account was left.
+
+    Each entry in the configuration becomes one row in an Excel (.xlsx) report that has one worksheet for each kind of object and shows each object's name, whether it succeeded, and any messages. One entry that fails doesn't stop the others. The script exits with code 1 if the configuration or the environment is invalid, any entry fails, a default object can't be moved, or the report can't be written. An object that already exists isn't a failure. If the report can't be written, the result of every entry is logged instead.
     .PARAMETER Configuration
     Specifies the path to the JSON configuration file. The default is ozo-ad-manage-directory-objects.json in the script's folder.
     .PARAMETER OutDir
@@ -56,9 +60,11 @@
     .LINK
     https://github.com/onezeroone-dev/OZO-AD-Manage-Directory-Objects/blob/main/README.md
     .NOTES
-    Requires the ActiveDirectory and GroupPolicy modules, which are part of the Remote Server Administration Tools, and the ImportExcel (7.8.10 or later), OZO (1.9.1 or later) and OZOLogger (1.2.1 or later) modules. Run it as a user with rights to create these objects in the domain.
+    Requires Windows PowerShell 5.1; PowerShell 7 refuses to run this script, because it can't find the GroupPolicy module. Also requires the ActiveDirectory and GroupPolicy modules, which are part of the Remote Server Administration Tools, and the ImportExcel (7.8.10 or later), OZO (1.9.1 or later) and OZOLogger (1.2.1 or later) modules. Run it as a user with rights to create these objects in the domain, and to delete users. All the Active Directory and Group Policy work in a run goes to one domain controller.
 
-    The configuration file holds passwords as plain text. Protect it, and delete it when it's no longer needed. The script never writes a password to its log, messages or report.
+    The configuration file holds passwords as plain text, and whoever can change it can use your domain rights. Keep it in a folder that only administrators can open (other users can read the script's own folder when the script is installed for all users), delete it after the run, and never commit it to source control. The script never writes a password to its log, messages or report, and reads the file in a way that PowerShell's module logging doesn't record. After an Invalid JSON error, close the PowerShell window before you share anything from it, because Windows PowerShell keeps the file's text in $Error. The Excel report holds no passwords, but it maps your directory, so treat it as sensitive.
+
+    Save the configuration file as UTF-8, with or without a byte order mark. The script also reads ANSI.
 
     Messages are written through OZOLogger to the Windows Event Log: to Applications and Services Logs > One Zero One > Operational when the One Zero One event provider is installed, and otherwise to Applications and Services Logs > Microsoft > Windows > PowerShell > Operational as event 4100. In an interactive session they're also written to the console. Writing to the event log doesn't support -WhatIf, so messages are logged even with -WhatIf.
 
@@ -85,6 +91,8 @@ Class OZOADObject {
     # PROPERTIES: Strings
     [String] $ObjectType = $null
     [String] $Name       = $null
+    # PROPERTIES: Hidden Strings
+    Hidden [String] $Server = $null
     # PROPERTIES: String Lists
     [System.Collections.Generic.List[String]] $Messages = @()
     # PROPERTIES: Hidden PSCmdlets
@@ -92,9 +100,10 @@ Class OZOADObject {
     # PROPERTIES: Hidden Hashtables
     Hidden [Hashtable] $Parameters = @{}
     # METHODS: Constructor method
-    OZOADObject([String]$ObjectType,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) {
-        # Set properties; ScriptCmdlet is the script's own $PSCmdlet, so methods can honour -WhatIf and -Confirm
+    OZOADObject([String]$ObjectType,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) {
+        # Set properties; Server is the domain controller that the whole run uses, and ScriptCmdlet is the script's own $PSCmdlet, so methods can honour -WhatIf and -Confirm
         $this.ObjectType   = $ObjectType
+        $this.Server       = $Server
         $this.ScriptCmdlet = $ScriptCmdlet
     }
     # METHODS: GetValue method; returns the value of a key, or null if the key is missing, because strict mode throws on a missing property
@@ -165,10 +174,12 @@ Class OZOADObject {
     }
     # METHODS: Exists method; each class overrides it
     Hidden [Boolean] Exists() {
+        # Class does not override this method; throw
         throw "Not implemented."
     }
     # METHODS: Create method; each class overrides it
     Hidden [Void] Create() {
+        # Class does not override this method; throw
         throw "Not implemented."
     }
     # METHODS: Manage method; creates the object if it doesn't exist
@@ -177,7 +188,7 @@ Class OZOADObject {
         Try {
             # Determine if the object already exists
             If ($this.Exists() -eq $true) {
-                # Object already exists; skip
+                # Object already exists; skip it and return
                 $this.Messages.Add($this.ObjectType + " already exists; skipping")
                 return
             }
@@ -185,7 +196,7 @@ Class OZOADObject {
         } Catch {
             # Failure; determine if the error is anything other than not found, because only that means the object can be created
             If ([OZOADObject]::IsNotFound($_) -eq $false) {
-                # Lookup failed
+                # Lookup failed; fail and return
                 $this.Fail($this.ObjectType + " lookup failed with error " + $_.Exception.Message)
                 return
             }
@@ -193,7 +204,7 @@ Class OZOADObject {
         # Switch on whether the change is approved
         Switch ($this.Approve($Target,("Create " + $this.ObjectType))) {
             "Approved" {
-                # Try to create the object
+                # Change is approved; try to create the object
                 Try {
                     $this.Create()
                     # Success
@@ -204,12 +215,12 @@ Class OZOADObject {
                 }
             }
             "WhatIf" {
-                # Script is running with -WhatIf
+                # Script is running with -WhatIf; add a message
                 $this.Messages.Add($this.ObjectType + " would be created")
                 $this.Pending = $true
             }
             "Declined" {
-                # Operator declined
+                # Operator declined the change; add a message
                 $this.Messages.Add($this.ObjectType + " creation declined")
             }
         }
@@ -219,9 +230,9 @@ Class OZOADObject {
         # Switch on whether the change is approved
         Switch ($this.Approve(("group " + $Group),("Add member " + $Member))) {
             "Approved" {
-                # Try to add the member to the group
+                # Change is approved; try to add the member to the group
                 Try {
-                    Add-ADGroupMember -Identity $Group -Members $Member -Confirm:$false -ErrorAction Stop
+                    Add-ADGroupMember -Identity $Group -Members $Member -Server $this.Server -Confirm:$false -ErrorAction Stop
                     # Success
                 } Catch {
                     # Failure
@@ -229,11 +240,11 @@ Class OZOADObject {
                 }
             }
             "WhatIf" {
-                # Script is running with -WhatIf
+                # Script is running with -WhatIf; add a message
                 $this.Messages.Add("Would be added to the " + $Group + " group")
             }
             "Declined" {
-                # Operator declined
+                # Operator declined the change; add a message
                 $this.Messages.Add("Adding to the " + $Group + " group declined")
             }
         }
@@ -243,7 +254,7 @@ Class OZOADObject {
 # OZOADOU class
 Class OZOADOU : OZOADObject {
     # METHODS: Constructor method
-    OZOADOU([Object]$adOU,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Organizational Unit",$ScriptCmdlet) {
+    OZOADOU([Object]$adOU,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Organizational Unit",$Server,$ScriptCmdlet) {
         # Set properties; Name is the distinguished name, so the special characters in the OU's own name are escaped
         $this.Name = ("OU=" + [OZOADOU]::EscapeName([OZOADObject]::GetValue($adOU,"Name")) + "," + [OZOADObject]::GetValue($adOU,"Path"))
         # Determine if the entry has the required keys
@@ -264,20 +275,21 @@ Class OZOADOU : OZOADObject {
     # METHODS: Exists method
     Hidden [Boolean] Exists() {
         # Return; Get-ADOrganizationalUnit throws if the OU doesn't exist
-        return ($null -ne (Get-ADOrganizationalUnit -Identity $this.Name -ErrorAction Stop))
+        return ($null -ne (Get-ADOrganizationalUnit -Identity $this.Name -Server $this.Server -ErrorAction Stop))
     }
     # METHODS: Create method
     Hidden [Void] Create() {
         # Local variables; only a variable can be splatted
         $Splat = $this.Parameters
-        New-ADOrganizationalUnit @Splat -Confirm:$false -ErrorAction Stop
+        # Create the OU
+        New-ADOrganizationalUnit @Splat -Server $this.Server -Confirm:$false -ErrorAction Stop
     }
 }
 
 # OZOADComputer class
 Class OZOADComputer : OZOADObject {
     # METHODS: Constructor method
-    OZOADComputer([Object]$adComputer,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Computer",$ScriptCmdlet) {
+    OZOADComputer([Object]$adComputer,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Computer",$Server,$ScriptCmdlet) {
         # Set properties
         $this.Name = [OZOADObject]::GetValue($adComputer,"ComputerName")
         # Determine if the entry has the required keys
@@ -295,20 +307,21 @@ Class OZOADComputer : OZOADObject {
     # METHODS: Exists method
     Hidden [Boolean] Exists() {
         # Return; Get-ADComputer throws if the computer doesn't exist
-        return ($null -ne (Get-ADComputer -Identity $this.Name -ErrorAction Stop))
+        return ($null -ne (Get-ADComputer -Identity $this.Name -Server $this.Server -ErrorAction Stop))
     }
     # METHODS: Create method
     Hidden [Void] Create() {
         # Local variables; only a variable can be splatted
         $Splat = $this.Parameters
-        New-ADComputer @Splat -Confirm:$false -ErrorAction Stop
+        # Create the computer
+        New-ADComputer @Splat -Server $this.Server -Confirm:$false -ErrorAction Stop
     }
 }
 
 # OZOADContact class
 Class OZOADContact : OZOADObject {
     # METHODS: Constructor method
-    OZOADContact([Object]$adContact,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Contact",$ScriptCmdlet) {
+    OZOADContact([Object]$adContact,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Contact",$Server,$ScriptCmdlet) {
         # Set properties
         $this.Name = (@([OZOADObject]::GetValue($adContact,"FirstName"),[OZOADObject]::GetValue($adContact,"LastName")) | Where-Object { [String]::IsNullOrEmpty($_) -eq $false }) -Join " "
         # Determine if the entry has no name
@@ -327,6 +340,7 @@ Class OZOADContact : OZOADObject {
                     $OtherAttributes[$Pair.Attribute] = [String][OZOADObject]::GetValue($adContact,$Pair.Key)
                 }
             }
+            # Define parameters
             $this.Parameters = @{
                 Name            = $this.Name
                 Type            = "contact"
@@ -342,13 +356,14 @@ Class OZOADContact : OZOADObject {
         # Escape the name for use in an LDAP filter (RFC 4515); the backslash goes first
         [String] $Escaped = $this.Name.Replace('\','\5c').Replace('*','\2a').Replace('(','\28').Replace(')','\29')
         # Return
-        return (@(Get-ADObject -LDAPFilter ("(&(objectClass=contact)(name=" + $Escaped + "))") -ErrorAction Stop).Count -gt 0)
+        return (@(Get-ADObject -LDAPFilter ("(&(objectClass=contact)(name=" + $Escaped + "))") -Server $this.Server -ErrorAction Stop).Count -gt 0)
     }
     # METHODS: Create method
     Hidden [Void] Create() {
         # Local variables; only a variable can be splatted
         $Splat = $this.Parameters
-        New-ADObject @Splat -Confirm:$false -ErrorAction Stop
+        # Create the contact
+        New-ADObject @Splat -Server $this.Server -Confirm:$false -ErrorAction Stop
     }
 }
 
@@ -357,7 +372,7 @@ Class OZOADGroup : OZOADObject {
     # PROPERTIES: String Arrays
     [String[]] $ParentGroups = @()
     # METHODS: Constructor method
-    OZOADGroup([Object]$adGroup,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Group",$ScriptCmdlet) {
+    OZOADGroup([Object]$adGroup,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Group",$Server,$ScriptCmdlet) {
         # Set properties
         $this.Name         = [OZOADObject]::GetValue($adGroup,"Name")
         $this.ParentGroups = [OZOADObject]::GetList($adGroup,"Groups")
@@ -375,13 +390,14 @@ Class OZOADGroup : OZOADObject {
     # METHODS: Exists method
     Hidden [Boolean] Exists() {
         # Return; Get-ADGroup throws if the group doesn't exist
-        return ($null -ne (Get-ADGroup -Identity $this.Name -ErrorAction Stop))
+        return ($null -ne (Get-ADGroup -Identity $this.Name -Server $this.Server -ErrorAction Stop))
     }
     # METHODS: Create method
     Hidden [Void] Create() {
         # Local variables; only a variable can be splatted
         $Splat = $this.Parameters
-        New-ADGroup @Splat -Confirm:$false -ErrorAction Stop
+        # Create the group
+        New-ADGroup @Splat -Server $this.Server -Confirm:$false -ErrorAction Stop
     }
     # METHODS: AddToParentGroups method; OZOMain calls it once every group has been created
     [Void] AddToParentGroups() {
@@ -396,7 +412,7 @@ Class OZOADGroup : OZOADObject {
 # OZOADGPO class
 Class OZOADGPO : OZOADObject {
     # METHODS: Constructor method
-    OZOADGPO([Object]$adGPO,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Group Policy Object",$ScriptCmdlet) {
+    OZOADGPO([Object]$adGPO,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("Group Policy Object",$Server,$ScriptCmdlet) {
         # Set properties
         $this.Name = [OZOADObject]::GetValue($adGPO,"Name")
         # Determine if the entry has the required key
@@ -416,20 +432,21 @@ Class OZOADGPO : OZOADObject {
     # METHODS: Exists method
     Hidden [Boolean] Exists() {
         # Return; list every GPO, because Get-GPO -Name throws the same type of error for a missing GPO as for other problems
-        return (@(Get-GPO -All -ErrorAction Stop | Where-Object { $_.DisplayName -eq $this.Name }).Count -gt 0)
+        return (@(Get-GPO -All -Server $this.Server -ErrorAction Stop | Where-Object { $_.DisplayName -eq $this.Name }).Count -gt 0)
     }
     # METHODS: Create method
     Hidden [Void] Create() {
-        New-GPO -Name $this.Name -Confirm:$false -ErrorAction Stop | Out-Null
+        # Create the GPO
+        New-GPO -Name $this.Name -Server $this.Server -Confirm:$false -ErrorAction Stop | Out-Null
     }
     # METHODS: LinkTo method
     Hidden [Void] LinkTo([String]$OU) {
         # Switch on whether the change is approved
         Switch ($this.Approve($OU,("Link Group Policy Object " + $this.Name))) {
             "Approved" {
-                # Try to link the GPO to the OU
+                # Change is approved; try to link the GPO to the OU
                 Try {
-                    New-GPLink -Name $this.Name -Target $OU -Confirm:$false -ErrorAction Stop | Out-Null
+                    New-GPLink -Name $this.Name -Target $OU -Server $this.Server -Confirm:$false -ErrorAction Stop | Out-Null
                     # Success
                 } Catch {
                     # Failure
@@ -437,11 +454,11 @@ Class OZOADGPO : OZOADObject {
                 }
             }
             "WhatIf" {
-                # Script is running with -WhatIf
+                # Script is running with -WhatIf; add a message
                 $this.Messages.Add("Would be linked to " + $OU)
             }
             "Declined" {
-                # Operator declined
+                # Operator declined the change; add a message
                 $this.Messages.Add("Linking to " + $OU + " declined")
             }
         }
@@ -450,8 +467,10 @@ Class OZOADGPO : OZOADObject {
 
 # OZOADUser class
 Class OZOADUser : OZOADObject {
+    # PROPERTIES: Hidden SecureStrings
+    Hidden [System.Security.SecureString] $Password = $null
     # METHODS: Constructor method; NeverExpires is true, false, or null to leave it to the domain
-    OZOADUser([Object]$adUser,[String]$DNSRoot,[Object]$NeverExpires,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("User",$ScriptCmdlet) {
+    OZOADUser([Object]$adUser,[String]$DNSRoot,[Object]$NeverExpires,[String]$Server,[System.Management.Automation.PSCmdlet]$ScriptCmdlet) : base("User",$Server,$ScriptCmdlet) {
         # Set properties
         $this.Name = (@([OZOADObject]::GetValue($adUser,"GivenName"),[OZOADObject]::GetValue($adUser,"Surname")) | Where-Object { [String]::IsNullOrEmpty($_) -eq $false }) -Join " "
         # Determine if the entry has no name
@@ -465,15 +484,16 @@ Class OZOADUser : OZOADObject {
                 # Password is not usable, for example because PowerShell 7 read it as a date; fail, without showing it
                 $this.Fail("The configuration entry's Password isn't text")
             } Else {
-                # Password is usable; define parameters
+                # Password is usable; protect it and define parameters; the Create method sets the password and enables the account
+                $this.Password   = [OZOADUser]::ProtectPassword($adUser.Password)
                 $this.Parameters = @{
-                    Name              = $this.Name
-                    DisplayName       = $this.Name
-                    SamAccountName    = $adUser.SamAccountName
-                    UserPrincipalName = ([String]$adUser.SamAccountName + "@" + $DNSRoot)
-                    AccountPassword   = [OZOADUser]::ProtectPassword($adUser.Password)
-                    Enabled           = $true
-                    Path              = $adUser.Path
+                    Name                = $this.Name
+                    DisplayName         = $this.Name
+                    SamAccountName      = $adUser.SamAccountName
+                    UserPrincipalName   = ([String]$adUser.SamAccountName + "@" + $DNSRoot)
+                    PasswordNotRequired = $false
+                    Enabled             = $false
+                    Path                = $adUser.Path
                 }
                 # Iterate over the optional attributes
                 ForEach ($Key in @("GivenName","Surname","Title","Division","EmployeeID")) {
@@ -516,13 +536,43 @@ Class OZOADUser : OZOADObject {
     # METHODS: Exists method
     Hidden [Boolean] Exists() {
         # Return; Get-ADUser throws if the user doesn't exist
-        return ($null -ne (Get-ADUser -Identity $this.Parameters["SamAccountName"] -ErrorAction Stop))
+        return ($null -ne (Get-ADUser -Identity $this.Parameters["SamAccountName"] -Server $this.Server -ErrorAction Stop))
     }
-    # METHODS: Create method
+    # METHODS: Create method; sets the password after creating the account, because New-ADUser leaves a disabled account behind when AD rejects the password
     Hidden [Void] Create() {
         # Local variables; only a variable can be splatted
         $Splat = $this.Parameters
-        New-ADUser @Splat -Confirm:$false -ErrorAction Stop
+        # Create the account, disabled, and keep its GUID; the removal below uses it, so no other account can be removed
+        $User = (New-ADUser @Splat -PassThru -Server $this.Server -Confirm:$false -ErrorAction Stop)
+        # Determine if AD did not return the GUID
+        If ($null -eq $User -Or $null -eq $User.ObjectGUID -Or $User.ObjectGUID -eq [Guid]::Empty) {
+            # AD did not return the GUID; throw, because without it the account can't safely be finished or removed
+            throw ("AD didn't return the new account's GUID; a disabled account " + $this.Parameters["SamAccountName"] + " may have been left and must be checked by hand")
+        }
+        # AD returned the GUID; set the local variables, with Failure describing the step that is next
+        [Guid] $Guid = $User.ObjectGUID
+        [String] $Failure = "The password was rejected with error "
+        # Try to finish the account
+        Try {
+            # Set the password
+            Set-ADAccountPassword -Identity $Guid -Reset -NewPassword $this.Password -Server $this.Server -Confirm:$false -ErrorAction Stop
+            # Password is set; enable the account, making sure that it requires a password
+            $Failure = "Enabling the account failed with error "
+            Set-ADUser -Identity $Guid -Enabled $true -PasswordNotRequired $false -Server $this.Server -Confirm:$false -ErrorAction Stop
+            # Success
+        } Catch {
+            # Failure; add the error to the message and try to remove the account, so the next run tries again instead of skipping it
+            $Failure += $_.Exception.Message
+            Try {
+                Remove-ADUser -Identity $Guid -Server $this.Server -Confirm:$false -ErrorAction Stop
+                # Success
+            } Catch {
+                # Failure; throw, so the operator knows that the account was left
+                throw ($Failure + "; removing the incomplete account failed with error " + $_.Exception.Message + "; the disabled account " + $this.Parameters["SamAccountName"] + " was left and must be deleted by hand")
+            }
+            # Account was removed; throw, so the entry still fails
+            throw ($Failure + "; the incomplete account was removed")
+        }
     }
 }
 
@@ -534,6 +584,9 @@ Class OZOMain {
     [String] $jsonPath  = $null
     [String] $outDir    = $null
     [String] $excelPath = $null
+    [String] $Server    = $null
+    # PROPERTIES: String Lists; the errors to log once the report is written
+    [System.Collections.Generic.List[String]] $LateErrors = @()
     # PROPERTIES: PSCustomObjects
     [PSCustomObject] $adDomain  = $null
     [PSCustomObject] $Json      = $null
@@ -566,6 +619,11 @@ Class OZOMain {
             $this.NestGroups()
             $this.ManageDefaultObjects()
             $this.Report()
+            # Iterate over the errors raised since the first change
+            ForEach ($LateError in $this.LateErrors) {
+                # Log this error
+                $this.WriteLate($LateError,"Error")
+            }
         } Else {
             # Configuration or environment is invalid; set Success
             $this.Success = $false
@@ -573,11 +631,28 @@ Class OZOMain {
         # Determine if the process succeeded
         If ($this.Success -eq $true) {
             # Process succeeded; log a process end message
-            $this.ozoLogger.Write("Process complete.","Information")
+            $this.WriteLate("Process complete.","Information")
         } Else {
             # Process failed; log a process end message
-            $this.ozoLogger.Write("Process complete with errors.","Warning")
+            $this.WriteLate("Process complete with errors.","Warning")
         }
+    }
+    # METHODS: WriteLate method; logs a message once changes have begun, when a logging error must not stop the report, the results or the exit code
+    Hidden [Void] WriteLate([String]$Message,[String]$Level) {
+        # Try to log the message
+        Try {
+            $this.ozoLogger.Write($Message,$Level)
+            # Success
+        } Catch {
+            # Failure; the message is in the event log, but the operator's preferences turned its console copy into an exception, so show it another way
+            $Message | Out-Host
+        }
+    }
+    # METHODS: AddLateError method; saves an error to log after the report is written
+    Hidden [Void] AddLateError([String]$Message) {
+        # Add the error and set Success
+        $this.LateErrors.Add($Message)
+        $this.Success = $false
     }
     # METHODS: ValidateConfiguration method
     Hidden [Boolean] ValidateConfiguration() {
@@ -591,7 +666,7 @@ Class OZOMain {
         }
         # JSON path is an existing file; try to read and parse it
         Try {
-            $this.Json = (Get-Content -LiteralPath $this.jsonPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+            $this.Json = $this.ParseJson($this.ReadConfiguration())
             # Success; determine if the JSON is not an object
             If ($this.Json -IsNot [System.Management.Automation.PSCustomObject]) {
                 # JSON is not an object
@@ -619,6 +694,37 @@ Class OZOMain {
                 # PasswordNeverExpires is invalid; the method logged an error
                 $Return = $false
             }
+        }
+        # Return
+        return $Return
+    }
+    # METHODS: ReadConfiguration method; returns the text of the configuration file
+    Hidden [String] ReadConfiguration() {
+        # Try to read the file as UTF-8, or as its byte order mark says; Get-Content in Windows PowerShell 5.1 takes UTF-8 without a byte order mark for ANSI
+        Try {
+            # Success; return
+            return [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $this.jsonPath -ErrorAction Stop).ProviderPath,[System.Text.UTF8Encoding]::new($false,$true))
+        } Catch {
+            # Failure; file is not valid UTF-8 or can't be read this way, so return it as Get-Content reads it, which earlier versions did
+            return (Get-Content -LiteralPath $this.jsonPath -Raw -ErrorAction Stop)
+        }
+    }
+    # METHODS: ParseJson method; calls the .NET method behind ConvertFrom-Json, because module logging would record the text given to the command itself, passwords included
+    Hidden [Object] ParseJson([String]$Text) {
+        # Local variables; JsonObject is found through the ConvertFrom-Json command, because naming a class that isn't loaded yet is an error
+        [Type] $JsonObject = (Get-Command -Name "Microsoft.PowerShell.Utility\ConvertFrom-Json" -CommandType Cmdlet -ErrorAction Stop).ImplementingType.Assembly.GetType("Microsoft.PowerShell.Commands.JsonObject")
+        [System.Management.Automation.ErrorRecord] $ErrorRecord = $null
+        # Parse the text; the method throws some errors and returns the others in ErrorRecord
+        $Return = $JsonObject::ConvertFromJson($Text,[ref]$ErrorRecord)
+        # Determine if the method returned an error
+        If ($null -ne $ErrorRecord) {
+            # Method returned an error; throw it
+            throw $ErrorRecord
+        }
+        # Determine if the result is a list of one item
+        If ($Return -Is [Array] -And $Return.Count -eq 1) {
+            # Result is a list of one item; return the item, as ConvertFrom-Json does in PowerShell 7
+            return $Return[0]
         }
         # Return
         return $Return
@@ -654,9 +760,15 @@ Class OZOMain {
             $this.ozoLogger.Write(("Output directory " + $this.outDir + " is invalid or inaccessible."),"Error")
             $Return = $false
         }
-        # Try to get the domain information
+        # Try to find a domain controller, so that the whole run uses the same one and never waits for replication, and get the domain information
         Try {
-            $this.adDomain = (Get-ADDomain -ErrorAction Stop)
+            $this.Server = [String](Get-ADRootDSE -ErrorAction Stop).dnsHostName
+            # Determine if the domain controller has no name
+            If ([String]::IsNullOrEmpty($this.Server) -eq $true) {
+                # Domain controller has no name
+                throw "The domain controller's name is missing."
+            }
+            $this.adDomain = (Get-ADDomain -Server $this.Server -ErrorAction Stop)
             # Success
         } Catch {
             # Failure; log an error
@@ -695,32 +807,32 @@ Class OZOMain {
         # Iterate over the JSON OU objects
         ForEach ($adOU in $this.GetEntries("ADOrganizationalUnits")) {
             # Add an OZOADOU object to the adOUs list
-            $this.adOUs.Add(([OZOADOU]::new($adOU,$this.ScriptCmdlet)))
+            $this.adOUs.Add(([OZOADOU]::new($adOU,$this.Server,$this.ScriptCmdlet)))
         }
         # Iterate over the JSON computer objects
         ForEach ($adComputer in $this.GetEntries("ADComputers")) {
             # Add an OZOADComputer object to the adComputers list
-            $this.adComputers.Add(([OZOADComputer]::new($adComputer,$this.ScriptCmdlet)))
+            $this.adComputers.Add(([OZOADComputer]::new($adComputer,$this.Server,$this.ScriptCmdlet)))
         }
         # Iterate over the JSON contact objects
         ForEach ($adContact in $this.GetEntries("ADContacts")) {
             # Add an OZOADContact object to the adContacts list
-            $this.adContacts.Add(([OZOADContact]::new($adContact,$this.ScriptCmdlet)))
+            $this.adContacts.Add(([OZOADContact]::new($adContact,$this.Server,$this.ScriptCmdlet)))
         }
         # Iterate over the JSON group objects
         ForEach ($adGroup in $this.GetEntries("ADGroups")) {
             # Add an OZOADGroup object to the adGroups list
-            $this.adGroups.Add(([OZOADGroup]::new($adGroup,$this.ScriptCmdlet)))
+            $this.adGroups.Add(([OZOADGroup]::new($adGroup,$this.Server,$this.ScriptCmdlet)))
         }
         # Iterate over the JSON Group Policy objects
         ForEach ($adGPO in $this.GetEntries("ADGroupPolicyObjects")) {
             # Add an OZOADGPO object to the adGPOs list
-            $this.adGPOs.Add(([OZOADGPO]::new($adGPO,$this.ScriptCmdlet)))
+            $this.adGPOs.Add(([OZOADGPO]::new($adGPO,$this.Server,$this.ScriptCmdlet)))
         }
         # Iterate over the JSON user objects
         ForEach ($adUser in $this.GetEntries("ADUsers")) {
             # Add an OZOADUser object to the adUsers list
-            $this.adUsers.Add(([OZOADUser]::new($adUser,$this.adDomain.DNSRoot,$this.GetPasswordNeverExpires($adUser),$this.ScriptCmdlet)))
+            $this.adUsers.Add(([OZOADUser]::new($adUser,$this.adDomain.DNSRoot,$this.GetPasswordNeverExpires($adUser),$this.Server,$this.ScriptCmdlet)))
         }
     }
     # METHODS: NestGroups method; a second pass over the groups, so a parent group can come later in the configuration
@@ -761,12 +873,11 @@ Class OZOMain {
         $adObjects = @()
         # Try to get the objects in the Users container
         Try {
-            $adObjects = @(Get-ADObject -Filter * -SearchBase $this.adDomain.UsersContainer -ErrorAction Stop)
+            $adObjects = @(Get-ADObject -Filter * -SearchBase $this.adDomain.UsersContainer -Server $this.Server -ErrorAction Stop)
             # Success
         } Catch {
-            # Failure; log an error and set Success
-            $this.ozoLogger.Write(("Failed to list the objects in " + $this.adDomain.UsersContainer + " with error " + $_.Exception.Message),"Error")
-            $this.Success = $false
+            # Failure; add an error
+            $this.AddLateError("Failed to list the objects in " + $this.adDomain.UsersContainer + " with error " + $_.Exception.Message)
         }
         # Iterate over the objects
         ForEach ($adObject in $adObjects) {
@@ -776,15 +887,41 @@ Class OZOMain {
             If ([String]::IsNullOrWhiteSpace($Target) -eq $false -And $this.ScriptCmdlet.ShouldProcess($adObject.DistinguishedName,("Move to " + $Target)) -eq $true) {
                 # Move is allowed; try to move the object
                 Try {
-                    Move-ADObject -Identity $adObject.DistinguishedName -TargetPath $Target -Confirm:$false -ErrorAction Stop
+                    Move-ADObject -Identity $adObject.DistinguishedName -TargetPath $Target -Server $this.Server -Confirm:$false -ErrorAction Stop
                     # Success
                 } Catch {
-                    # Failure; log an error and set Success
-                    $this.ozoLogger.Write(("Failed to move " + $adObject.DistinguishedName + " to " + $Target + " with error " + $_.Exception.Message),"Error")
-                    $this.Success = $false
+                    # Failure; add an error
+                    $this.AddLateError("Failed to move " + $adObject.DistinguishedName + " to " + $Target + " with error " + $_.Exception.Message)
                 }
             }
         }
+    }
+    # METHODS: GetResultText method; returns an object's result as one line of text, for the log
+    Static [String] GetResultText([OZOADObject]$adObject) {
+        # Control variable; most objects succeed
+        [String] $Return = ("Result: " + $adObject.ObjectType + " " + $adObject.Name + " succeeded")
+        # Determine if the object failed
+        If ($adObject.Success -eq $false) {
+            # Object failed; set return
+            $Return = ("Result: " + $adObject.ObjectType + " " + $adObject.Name + " failed")
+        }
+        # Determine if the object has any messages
+        If ($adObject.Messages.Count -gt 0) {
+            # Object has messages; add them to return
+            $Return += (": " + ($adObject.Messages -Join "; "))
+        }
+        # Return
+        return $Return
+    }
+    # METHODS: GetCellText method; returns text that is safe to write to a cell, because ImportExcel writes text that starts with an equals sign as a formula
+    Static [String] GetCellText([String]$Text) {
+        # Determine if the text starts with an equals sign
+        If ($Text.StartsWith("=",[System.StringComparison]::Ordinal) -eq $true) {
+            # Text starts with an equals sign; return it with an apostrophe before it
+            return ("'" + $Text)
+        }
+        # Return
+        return $Text
     }
     # METHODS: Report method
     Hidden [Void] Report() {
@@ -793,7 +930,7 @@ Class OZOMain {
         # Determine if no object was processed
         If ($adObjects.Count -eq 0) {
             # No object was processed; log a warning, which is not a failure, and return
-            $this.ozoLogger.Write("No objects were processed.","Warning")
+            $this.WriteLate("No objects were processed.","Warning")
             return
         }
         # Determine if any object failed
@@ -813,7 +950,7 @@ Class OZOMain {
         # Iterate over the worksheets
         ForEach ($Worksheet in $Worksheets) {
             # Get the rows of this worksheet
-            $Worksheet["Rows"] = @($Worksheet.Objects | Select-Object -Property @{Name=$Worksheet.Column;Expression={$_.Name}},Success,@{Name="Messages";Expression={$_.Messages -Join "; "}})
+            $Worksheet["Rows"] = @($Worksheet.Objects | Select-Object -Property @{Name=$Worksheet.Column;Expression={[OZOMain]::GetCellText($_.Name)}},Success,@{Name="Messages";Expression={[OZOMain]::GetCellText($_.Messages -Join "; ")}})
         }
         # Determine if ShouldProcess allows the report; ShouldProcess honours -WhatIf and -Confirm
         If ($this.ScriptCmdlet.ShouldProcess($this.excelPath,"Export Excel report") -eq $true) {
@@ -822,7 +959,7 @@ Class OZOMain {
                 # Iterate over the worksheets
                 ForEach ($Worksheet in $Worksheets) {
                     # Export this worksheet; one with no rows is still written
-                    $Worksheet.Rows | Export-Excel -WorksheetName $Worksheet.Name -Path $this.excelPath -ErrorAction Stop
+                    $Worksheet.Rows | Export-Excel -WorksheetName $Worksheet.Name -Path $this.excelPath -NoHyperLinkConversion "*" -ErrorAction Stop
                 }
                 # Determine if the report does not exist
                 If ((Test-Path -LiteralPath $this.excelPath -PathType Leaf) -eq $false) {
@@ -832,9 +969,13 @@ Class OZOMain {
                 # Success; log the report path
                 $this.ozoLogger.Write(("For additional information, please see " + $this.excelPath + "."),"Information")
             } Catch {
-                # Failure; log an error and set Success
-                $this.ozoLogger.Write(("Failed to write " + $this.excelPath + " with error " + $_.Exception.Message),"Error")
-                $this.Success = $false
+                # Failure; add an error
+                $this.AddLateError("Failed to write " + $this.excelPath + " with error " + $_.Exception.Message)
+                # Iterate over the objects
+                ForEach ($adObject in $adObjects) {
+                    # Log this object's result, because the log is now the only record of it
+                    $this.WriteLate([OZOMain]::GetResultText($adObject),"Information")
+                }
             }
         }
         # Determine if the session is interactive

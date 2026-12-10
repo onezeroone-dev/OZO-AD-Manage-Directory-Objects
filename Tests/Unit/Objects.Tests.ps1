@@ -171,16 +171,89 @@ Describe "Objects" {
         }
         It "sets exactly the expected parameters when the entry has only the required keys" {
             $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
-            @($Run.Changes[0].Parameters.Keys | Where-Object { @("ErrorAction", "Confirm") -notcontains $_ } | Sort-Object) -join "," | Should -Be "AccountPassword,DisplayName,Enabled,GivenName,Name,Path,SamAccountName,Surname,UserPrincipalName"
+            @($Run.Changes[0].Parameters.Keys | Where-Object { @("ErrorAction", "Confirm") -notcontains $_ } | Sort-Object) -join "," | Should -Be "DisplayName,Enabled,GivenName,Name,PassThru,PasswordNotRequired,Path,SamAccountName,Server,Surname,UserPrincipalName"
             $Run.Changes[0].Parameters.Name | Should -Be "Mae Martinez"
             $Run.Changes[0].Parameters.DisplayName | Should -Be "Mae Martinez"
             $Run.Changes[0].Parameters.GivenName | Should -Be "Mae"
             $Run.Changes[0].Parameters.Surname | Should -Be "Martinez"
-            $Run.Changes[0].Parameters.Enabled | Should -BeTrue
         }
         It "gives the account the password in the file" {
             $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
-            [System.Net.NetworkCredential]::new("", $Run.Changes[0].Parameters.AccountPassword).Password | Should -BeExactly "S3cret-Canary!"
+            $Set = @($Run.Changes | Where-Object { $_.Command -eq "Set-ADAccountPassword" })
+            $Set.Count | Should -Be 1
+            [System.Net.NetworkCredential]::new("", $Set[0].Parameters.NewPassword).Password | Should -BeExactly "S3cret-Canary!"
+        }
+        It "creates the account disabled, then sets its password, then enables it, and never leaves it able to have no password" {
+            $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
+            @($Run.Changes | ForEach-Object { $_.Command }) | Should -Be @("New-ADUser", "Set-ADAccountPassword", "Set-ADUser")
+            $Run.Changes[0].Parameters.Enabled | Should -BeFalse
+            # From the start, because an account that doesn't require a password may be given one that breaks the policy
+            $Run.Changes[0].Parameters.PasswordNotRequired | Should -BeFalse
+            # And at the end, whatever AD made of the first one
+            $Run.Changes[2].Parameters.ContainsKey("PasswordNotRequired") | Should -BeTrue
+            $Run.Changes[2].Parameters.PasswordNotRequired | Should -BeFalse
+            $Users = @($global:OZOTestState.Users.Values)
+            $Users.Count | Should -Be 1
+            $Users[0].Enabled | Should -BeTrue
+            $Users[0].HasPassword | Should -BeTrue
+            $Users[0].PasswordNotRequired | Should -BeFalse
+        }
+        It "leaves no account behind when the password is rejected, so the next run tries again instead of skipping the user" {
+            $null = $global:OZOTestState.Existing.Add("group:G1")
+            $null = $global:OZOTestState.Rejected.Add("one")
+            $Configuration = @{ ADUsers = @((New-OZOTestUser -SamAccountName "one" -Extra @{ Groups = @("G1") }), (New-OZOTestUser -SamAccountName "two")) }
+            $Run = Invoke-OZOScript $Configuration
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            $global:OZOTestState.Existing.Contains("user:one") | Should -BeFalse
+            @($global:OZOTestState.Users.Values | ForEach-Object { $_.SamAccountName }) | Should -Be @("two")
+            $Run.Sheets["Users"][0].Success | Should -BeFalse
+            $Run.Sheets["Users"][0].Messages | Should -Be "User creation failed with error The password was rejected with error The password does not meet the requirements; the incomplete account was removed"
+            # A user that wasn't created isn't added to its groups, and the next user is still created
+            @($Run.Changes | Where-Object { $_.Command -eq "Add-ADGroupMember" }).Count | Should -Be 0
+            $Run.Sheets["Users"][1].Success | Should -BeTrue
+            # Run again with a password that AD accepts
+            $global:OZOTestState.Rejected.Clear()
+            $Run = Invoke-OZOScript $Configuration
+            $Run.ExitCode | Should -Be 0
+            $Run.Sheets["Users"][0].Messages | Should -BeNullOrEmpty
+            $Run.Sheets["Users"][1].Messages | Should -Be "User already exists; skipping"
+            $global:OZOTestState.Existing.Contains("user:one") | Should -BeTrue
+        }
+        It "removes the account when it can't be enabled" {
+            $global:OZOTestState.Failures["Set-ADUser"] = "denied"
+            $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
+            $Run.ExitCode | Should -Be 1
+            $global:OZOTestState.Users.Count | Should -Be 0
+            $Run.Sheets["Users"][0].Messages | Should -Be "User creation failed with error Enabling the account failed with error denied; the incomplete account was removed"
+        }
+        It "says that a disabled account was left when it can't be removed after <Label>" -ForEach @(
+            @{ Label = "the password is rejected"; Step = "Set-ADAccountPassword"; Expected = "The password was rejected" }
+            @{ Label = "the account can't be enabled"; Step = "Set-ADUser"; Expected = "Enabling the account failed" }
+        ) {
+            $global:OZOTestState.Failures[$Step] = "denied"
+            $global:OZOTestState.Failures["Remove-ADUser"] = "not allowed"
+            $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            $Run.Sheets["Users"][0].Success | Should -BeFalse
+            $Run.Sheets["Users"][0].Messages | Should -Be ("User creation failed with error " + $Expected + " with error denied; removing the incomplete account failed with error not allowed; the disabled account mmartinez was left and must be deleted by hand")
+            @($global:OZOTestState.Users.Values)[0].Enabled | Should -BeFalse
+        }
+        It "stops, saying so, when New-ADUser returns <_> GUID" -ForEach @("none", "empty") {
+            $global:OZOTestState.Guids = $_
+            $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            @($Run.Changes | ForEach-Object { $_.Command }) | Should -Be @("New-ADUser")
+            $Run.Sheets["Users"][0].Messages | Should -Be "User creation failed with error AD didn't return the new account's GUID; a disabled account mmartinez may have been left and must be checked by hand"
+        }
+        It "removes nothing when the account itself can't be created, because it may be somebody else's" {
+            $global:OZOTestState.Failures["New-ADUser"] = "The specified account already exists"
+            $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }
+            $Run.ExitCode | Should -Be 1
+            @($Run.Changes | ForEach-Object { $_.Command }) | Should -Be @("New-ADUser")
+            $Run.Sheets["Users"][0].Messages | Should -Be "User creation failed with error The specified account already exists"
         }
         It "sets Title, Division and EmployeeID, the last as a string, when the entry has them" {
             $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser -Extra @{ Title = "IT Director"; Division = "IT"; EmployeeID = 439938 })) }
@@ -192,7 +265,7 @@ Describe "Objects" {
             $null = $global:OZOTestState.Existing.Add("group:G1")
             $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser -Extra @{ Groups = @("G1") })) }
             $Run.ExitCode | Should -Be 0
-            @($Run.Changes | ForEach-Object { $_.Command + " " + $_.Target }) | Should -Be @("New-ADUser mmartinez", "Add-ADGroupMember G1<mmartinez")
+            @($Run.Changes | ForEach-Object { $_.Command + " " + $_.Target }) | Should -Be @("New-ADUser mmartinez", "Set-ADAccountPassword mmartinez", "Set-ADUser mmartinez", "Add-ADGroupMember G1<mmartinez")
         }
         It "fails the row, but still adds the other groups, when a group add fails" {
             $null = $global:OZOTestState.Existing.Add("group:G1")
@@ -208,7 +281,6 @@ Describe "Objects" {
             $Run = Invoke-OZOScript @{ ADUserDefaults = @{ PasswordNeverExpires = $true }; ADUsers = @((New-OZOTestUser -Extra @{ Groups = @("G1"); PasswordNeverExpires = $true })) }
             $Run.ExitCode | Should -Be 0
             $Run.Changes.Count | Should -Be 0
-            @($Run.Calls.Command | Where-Object { $_ -like "Set-*" }).Count | Should -Be 0
             $Run.Sheets["Users"][0].Messages | Should -Be "User already exists; skipping"
         }
     }
@@ -228,7 +300,7 @@ Describe "Objects" {
             If ($null -ne $Own) { $Configuration.ADUsers[0].PasswordNeverExpires = $Own }
             $Run = Invoke-OZOScript $Configuration
             $Run.ExitCode | Should -Be 0
-            $Run.Changes.Count | Should -Be 1
+            $Run.Changes[0].Command | Should -Be "New-ADUser"
             If ($Expected -eq "nothing") {
                 $Run.Changes[0].Parameters.ContainsKey("PasswordNeverExpires") | Should -BeFalse
             } Else {
@@ -237,8 +309,9 @@ Describe "Objects" {
         }
         It "gives one user's own value to that user only" {
             $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser -SamAccountName "one" -Extra @{ PasswordNeverExpires = $true }), (New-OZOTestUser -SamAccountName "two")) }
-            $Run.Changes[0].Parameters["PasswordNeverExpires"] | Should -BeTrue
-            $Run.Changes[1].Parameters.ContainsKey("PasswordNeverExpires") | Should -BeFalse
+            $Created = @($Run.Changes | Where-Object { $_.Command -eq "New-ADUser" })
+            $Created[0].Parameters["PasswordNeverExpires"] | Should -BeTrue
+            $Created[1].Parameters.ContainsKey("PasswordNeverExpires") | Should -BeFalse
         }
         It "accepts an empty ADUserDefaults" {
             $Run = Invoke-OZOScript @{ ADUserDefaults = @{}; ADUsers = @((New-OZOTestUser)) }
@@ -296,7 +369,7 @@ Describe "Objects" {
             $Run.Sheets[$Sheet][0].Success | Should -BeFalse
             $Run.Sheets[$Sheet][0].Messages | Should -Be ($Type + " creation failed with error denied")
             $Run.Sheets[$Sheet][1].Success | Should -BeTrue
-            @($Run.Changes | ForEach-Object { $_.Target }) | Should -Be @("A", "B")
+            @($Run.Changes | ForEach-Object { $_.Target } | Select-Object -Unique) | Should -Be @("A", "B")
             $Run.Files.Count | Should -Be 1
         }
         It "fails only the row of <Label>, and names the key" -ForEach @(
@@ -323,7 +396,7 @@ Describe "Objects" {
             $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = "G"; Path = "DC=x"; Scope = 1 }); ADGroupPolicyObjects = @(@{ Name = "P" }); ADUsers = @((New-OZOTestUser)) }
             $Run.Crash | Should -BeNullOrEmpty
             $Run.ExitCode | Should -Be 0
-            @($Run.Changes | ForEach-Object { $_.Command }) | Should -Be @("New-ADGroup", "New-GPO", "New-ADUser")
+            @($Run.Changes | ForEach-Object { $_.Command }) | Should -Be @("New-ADGroup", "New-GPO", "New-ADUser", "Set-ADAccountPassword", "Set-ADUser")
         }
         It "survives a null entry and an entry that is text" {
             $Run = Invoke-OZOScript '{"ADGroups":[null,"text",{"Name":"G","Path":"DC=x","Scope":1}]}'

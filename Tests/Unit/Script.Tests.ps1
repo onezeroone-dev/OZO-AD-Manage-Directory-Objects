@@ -37,12 +37,15 @@ AfterAll {
 Describe "Safeguards" {
     It "calls no command that is neither a fake nor an allowed built-in" {
         $Fakes = @($script:OZOTestModules.Values | ForEach-Object { $_ })
-        $BuiltIns = @("ConvertFrom-Json", "ForEach-Object", "Format-Table", "Get-Content", "Get-Location", "Join-Path", "Out-Host", "Out-Null", "Resolve-Path", "Select-Object", "Set-StrictMode", "Split-Path", "Test-Path", "Where-Object")
+        $BuiltIns = @("ForEach-Object", "Format-Table", "Get-Command", "Get-Content", "Get-Location", "Join-Path", "Out-Host", "Out-Null", "Resolve-Path", "Select-Object", "Set-StrictMode", "Split-Path", "Test-Path", "Where-Object")
         $Called = @($script:CommandAsts | ForEach-Object { $_.GetCommandName() } | Sort-Object -Unique)
         $Called.Count | Should -BeGreaterThan 10
         @($Called | Where-Object { $Fakes -notcontains $_ -and $BuiltIns -notcontains $_ }) | Should -BeNullOrEmpty
         # A command called through a variable or an expression has no name, and would escape this check
         @($script:CommandAsts | Where-Object { $null -eq $_.GetCommandName() }).Count | Should -Be 0
+    }
+    It "never calls ConvertFrom-Json, because module logging would record the passwords in the text given to it" {
+        @($script:CommandAsts | ForEach-Object { $_.GetCommandName() }) | Should -Not -Contain "ConvertFrom-Json"
     }
     It "refuses to run the script when a command isn't the fake" {
         Remove-Module -Name GroupPolicy -Force
@@ -93,6 +96,12 @@ Describe "Script file" {
         $Calls.Count | Should -BeGreaterOrEqual $Checked.Count
         ForEach ($Call in $Calls) { $Call.Extent.Text | Should -Match '-ErrorAction Stop' }
     }
+    It "passes the run's domain controller to every ActiveDirectory and GroupPolicy command but the one that finds it" {
+        $Names = @($script:OZOTestModules["ActiveDirectory"] + $script:OZOTestModules["GroupPolicy"] | Where-Object { $_ -ne "Get-ADRootDSE" })
+        $Calls = @($script:CommandAsts | Where-Object { $Names -contains $_.GetCommandName() })
+        $Calls.Count | Should -BeGreaterOrEqual $Names.Count
+        ForEach ($Call in $Calls) { $Call.Extent.Text | Should -Match '-Server \$this\.Server ' }
+    }
     It "passes -Confirm:`$false to every change, so -Confirm prompts once" {
         $Calls = @($script:CommandAsts | Where-Object { $script:OZOTestChanges -contains $_.GetCommandName() })
         $Calls.Count | Should -Be $script:OZOTestChanges.Count
@@ -117,8 +126,22 @@ Describe "Process" {
     }
 
     Context "Configuration and environment" {
-        It "runs the example configuration without a failure" {
+        It "has no password in the example, so its users fail with a clear message and no account is made" {
+            $Example = Get-Content -LiteralPath $script:ExamplePath -Raw | ConvertFrom-Json
+            $Example.ADUsers.Count | Should -BeGreaterThan 2
+            @($Example.ADUsers | Where-Object { $_.Password -cne "" }).Count | Should -Be 0
             $Run = Invoke-OZOScript (Get-Content -LiteralPath $script:ExamplePath -Raw) @{ PassThru = $true }
+            $Run.ExitCode | Should -Be 1
+            @($Run.Changes | Where-Object { $_.Command -like "*-ADUser" }).Count | Should -Be 0
+            $Failed = @($Run.Output | Where-Object { $_.Success -eq $false })
+            @($Failed | ForEach-Object { $_.ObjectType } | Sort-Object -Unique) | Should -Be @("User")
+            $Failed.Count | Should -Be $Example.ADUsers.Count
+            ForEach ($Row in $Failed) { $Row.Messages | Should -Be "The configuration entry has no Password" }
+        }
+        It "runs the example configuration, once it has passwords, without a failure" {
+            $Example = Get-Content -LiteralPath $script:ExamplePath -Raw | ConvertFrom-Json
+            ForEach ($User in $Example.ADUsers) { $User.Password = "x" }
+            $Run = Invoke-OZOScript $Example @{ PassThru = $true }
             $Run.Crash | Should -BeNullOrEmpty
             $Run.ExitCode | Should -Be 0
             $Run.Output.Count | Should -BeGreaterThan 30
@@ -127,8 +150,9 @@ Describe "Process" {
             ($Run.Changes | Where-Object { $_.Command -eq "New-ADObject" }).Target | Should -Be "Avery Example"
             @($Run.Changes | Where-Object { $_.Target -like "*<IT AD Delegates" }).Count | Should -Be 6
             $Users = @($Run.Changes | Where-Object { $_.Command -eq "New-ADUser" })
-            @($Users | Where-Object { $_.Parameters["PasswordNeverExpires"] -eq $true }).Count | Should -Be 1
-            @($Users | Where-Object { $_.Parameters.ContainsKey("PasswordNeverExpires") }).Count | Should -Be 3
+            # Only the service account's password never expires
+            @($Users | Where-Object { $_.Parameters["PasswordNeverExpires"] -eq $true } | ForEach-Object { $_.Target }) | Should -Be @("svc-backup")
+            @($Users | Where-Object { $_.Parameters.ContainsKey("PasswordNeverExpires") }).Count | Should -Be $Users.Count
         }
         It "shows both forms of PasswordNeverExpires and the fictional contact in the example" {
             $Example = Get-Content -LiteralPath $script:ExamplePath -Raw | ConvertFrom-Json
@@ -167,6 +191,110 @@ Describe "Process" {
             $Run = Invoke-OZOScript '{}' @{ Configuration = (Join-Path -Path $Folder -ChildPath "lab [1].json") }
             $Run.ExitCode | Should -Be 0
             $Run.Changes.Count | Should -Be 1
+        }
+        It "reads a list of one configuration, as ConvertFrom-Json in PowerShell 7 did" {
+            $Run = Invoke-OZOScript '[{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1}]}]'
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes.Count | Should -Be 1
+        }
+        It "reads <Label> as ConvertFrom-Json does" -ForEach @(
+            @{ Label = "a date"; Text = '{"v":"2026-12-09T10:00:00Z"}' }
+            @{ Label = "a whole number"; Text = '{"v":439938}' }
+            @{ Label = "a large number"; Text = '{"v":12345678901234567890}' }
+            @{ Label = "a key given twice"; Text = '{"v":"one","v":"two"}' }
+            @{ Label = "a single quote"; Text = '{"v":"it\u0027s"}' }
+        ) {
+            $Expected = ($Text | ConvertFrom-Json).v
+            # The division shows how each value was read, converted to text as the script does
+            $Run = Invoke-OZOScript ('{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":"p",' + $Text.Substring(1).Replace('"v"', '"Division"') + ']}')
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes[0].Parameters.Division | Should -BeExactly ([String]$Expected)
+        }
+        It "fails on keys that differ only in case, as ConvertFrom-Json does" {
+            $Run = Invoke-OZOScript '{"ADGroups":[],"adgroups":[]}'
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Invalid JSON in *config.json."
+        }
+        It "uses one domain controller for the whole run" {
+            $global:OZOTestState.Container = $script:Container
+            $global:OZOTestState.Failures["Set-ADUser"] = "denied"
+            $Run = Invoke-OZOScript $script:Everything
+            $Calls = @($Run.Calls | Where-Object { $_.Command -match '-(AD|GP)' -and $_.Command -ne "Get-ADRootDSE" })
+            $Calls.Count | Should -BeGreaterThan 20
+            @($Calls.Command) | Should -Contain "Remove-ADUser"
+            @($Calls | Where-Object { $_.Parameters["Server"] -ne "dc1.contoso.com" }).Count | Should -Be 0
+            @($Run.Calls | Where-Object { $_.Command -eq "Get-ADRootDSE" }).Count | Should -Be 1
+        }
+        It "changes nothing when <Label>" -ForEach @(
+            @{ Label = "no domain controller can be found"; Server = "dc1"; Failures = @{ "Get-ADRootDSE" = "none found" }; Message = "none found" }
+            @{ Label = "the domain controller has no name"; Server = ""; Failures = @{}; Message = "The domain controller's name is missing." }
+        ) {
+            $global:OZOTestState.Server = $Server
+            $global:OZOTestState.Failures = $Failures
+            $Run = Invoke-OZOScript $script:Everything
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            $Run.Changes.Count | Should -Be 0
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -Be ("Failed to get AD domain information with error " + $Message)
+        }
+        It "reads accented characters from a configuration saved as <Label>" -ForEach @(
+            @{ Label = "UTF-8 without a BOM"; Encoding = [System.Text.UTF8Encoding]::new($false) }
+            @{ Label = "UTF-8 with a BOM"; Encoding = [System.Text.UTF8Encoding]::new($true) }
+            @{ Label = "UTF-16 with a BOM"; Encoding = [System.Text.UnicodeEncoding]::new($false, $true) }
+        ) {
+            $Name = "Zo" + [Char]0xEB + " " + [Char]0x4E2D
+            $Folder = New-OZOTestFolder -Configuration '{}'
+            $Path = Join-Path -Path $Folder -ChildPath "config.json"
+            [System.IO.File]::WriteAllText($Path, ('{"ADGroups":[{"Name":"' + $Name + '","Path":"DC=x","Scope":1}]}'), $Encoding)
+            $Run = Invoke-OZOScript '{}' @{ Configuration = $Path }
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes.Count | Should -Be 1
+            $Run.Changes[0].Target | Should -BeExactly $Name
+        }
+        It "reads a configuration that isn't valid UTF-8 as Get-Content does, so ANSI files still work in Windows PowerShell 5.1" {
+            $Folder = New-OZOTestFolder -Configuration '{}'
+            $Path = Join-Path -Path $Folder -ChildPath "config.json"
+            # 0xEB is e with a diaeresis in Windows-1252, and followed by a space it isn't valid UTF-8
+            [System.IO.File]::WriteAllBytes($Path, [System.Text.Encoding]::GetEncoding(28591).GetBytes('{"ADGroups":[{"Name":"Zo' + [Char]0xEB + ' X","Path":"DC=x","Scope":1}]}'))
+            $Expected = (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).ADGroups[0].Name
+            # The control: Windows PowerShell reads the character right where the ANSI code page is Windows-1252
+            If ($PSVersionTable.PSEdition -eq "Desktop" -and [System.Text.Encoding]::Default.CodePage -eq 1252) { $Expected | Should -BeExactly ("Zo" + [Char]0xEB + " X") }
+            $Run = Invoke-OZOScript '{}' @{ Configuration = $Path }
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes.Count | Should -Be 1
+            $Run.Changes[0].Target | Should -BeExactly $Expected
+        }
+        It "reads a configuration that another program has open for writing" {
+            $Folder = New-OZOTestFolder -Configuration @{ ADOrganizationalUnits = @(@{ Name = "A"; Path = "DC=x" }) }
+            $Path = Join-Path -Path $Folder -ChildPath "config.json"
+            $Stream = [System.IO.FileStream]::new($Path, "Open", "ReadWrite", "ReadWrite")
+            Try {
+                $Run = Invoke-OZOScript '{}' @{ Configuration = $Path }
+            } Finally {
+                $Stream.Dispose()
+            }
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes.Count | Should -Be 1
+        }
+        It "reads a configuration whose path is relative to the PowerShell location, or on a PowerShell drive" {
+            $Folder = New-OZOTestFolder -Configuration @{ ADOrganizationalUnits = @(@{ Name = "A"; Path = "DC=x" }) }
+            # U+00EB in UTF-8, so a fallback to Get-Content shows in Windows PowerShell 5.1
+            [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath "config.json"), ('{"ADGroups":[{"Name":"' + [Char]0xEB + '","Path":"DC=x","Scope":1}]}'))
+            $null = New-PSDrive -Name OZOTest -PSProvider FileSystem -Root $Folder
+            Push-Location -LiteralPath $Folder
+            Try {
+                ForEach ($Path in @(".\config.json", "OZOTest:\config.json")) {
+                    Reset-OZOTestState
+                    $Run = Invoke-OZOScript '{}' @{ Configuration = $Path }
+                    $Run.Changes.Count | Should -Be 1 -Because $Path
+                    $Run.Changes[0].Target | Should -BeExactly ([String][Char]0xEB) -Because $Path
+                }
+            } Finally {
+                Pop-Location
+                Remove-PSDrive -Name OZOTest
+            }
         }
         It "fails, and changes nothing, when the output folder doesn't exist" {
             $Run = Invoke-OZOScript $script:Everything @{ OutDir = (Join-Path -Path $script:Root -ChildPath "missing") }
@@ -257,6 +385,56 @@ Describe "Process" {
             $Run.ExitCode | Should -Be 1
             @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Failed to write *.xlsx with error disk full"
         }
+        It "logs every result before the error when the report can't be written" {
+            $global:OZOTestState.Failures["Export-Excel"] = "disk full"
+            $global:OZOTestState.Failures["New-ADComputer"] = "denied"
+            $Run = Invoke-OZOScript $script:Everything
+            $Messages = @($Run.Log | ForEach-Object { $_.Level + ": " + $_.Message })
+            $First = [Array]::IndexOf($Messages, "Information: Result: Organizational Unit OU=People,DC=contoso,DC=com succeeded")
+            $First | Should -BeGreaterThan 0
+            $Messages[$First..($First + 6)] | Should -Be @("Information: Result: Organizational Unit OU=People,DC=contoso,DC=com succeeded", "Information: Result: Computer client failed: Computer creation failed with error denied", "Information: Result: Contact Avery Example succeeded", "Information: Result: Group Child succeeded", "Information: Result: Group Parent succeeded", "Information: Result: Group Policy Object P succeeded", "Information: Result: User Mae Martinez succeeded")
+            $Messages[$First + 7] | Should -BeLike "Error: Failed to write *disk full"
+        }
+        It "doesn't log the results when the report is written" {
+            @((Invoke-OZOScript $script:Everything).Log | Where-Object { $_.Message -like "Result: *" }).Count | Should -Be 0
+        }
+        It "still reports, returns the results and exits with 1 when <Label> and the operator's preferences stop on every error and warning" -ForEach @(
+            @{ Label = "a move fails"; Failures = @{ "Move-ADObject" = "denied" }; Errors = 2; Files = 1 }
+            @{ Label = "the Users container can't be listed"; Failures = @{ "Get-ADObject|CN=Users,DC=contoso,DC=com" = "denied" }; Errors = 1; Files = 1 }
+            @{ Label = "the report can't be written"; Failures = @{ "Export-Excel" = "disk full" }; Errors = 1; Files = 0 }
+            @{ Label = "both fail"; Failures = @{ "Move-ADObject" = "denied"; "Export-Excel" = "disk full" }; Errors = 3; Files = 0 }
+        ) {
+            $global:OZOTestState.Container = $script:Container
+            $global:OZOTestState.Failures = $Failures
+            $global:OZOTestState.ConsoleErrors = $true
+            $OldError = $global:ErrorActionPreference
+            $OldWarning = $global:WarningPreference
+            Try {
+                $global:ErrorActionPreference = "Stop"
+                $global:WarningPreference = "Stop"
+                $Run = Invoke-OZOScript $script:Everything @{ PassThru = $true }
+            } Finally {
+                $global:ErrorActionPreference = $OldError
+                $global:WarningPreference = $OldWarning
+            }
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            $Run.Output.Count | Should -Be 7
+            $Run.Files.Count | Should -Be $Files
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Count | Should -Be $Errors
+            $Run.Log[-1].Message | Should -Be "Process complete with errors."
+        }
+        It "writes no formula and no hyperlink to the report, but returns the text unchanged" {
+            $global:OZOTestState.Failures["New-ADGroup"] = '=HYPERLINK("http://example.com")'
+            $global:OZOTestState.Failures["Get-ADComputer"] = "lookup"
+            $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = '=1+1'; Path = "DC=x"; Scope = 1 }); ADComputers = @(@{ ComputerName = "a=b"; Path = "DC=x" }) } @{ PassThru = $true }
+            $Run.Sheets["Groups"][0]."Group Name" | Should -BeExactly "'=1+1"
+            $Run.Sheets["Computers"][0]."Computer Name" | Should -BeExactly "a=b"
+            @($Run.Output | ForEach-Object { $_.Name }) | Should -Be @("a=b", "=1+1")
+            $Exports = @($Run.Calls | Where-Object { $_.Command -eq "Export-Excel" })
+            $Exports.Count | Should -Be 6
+            @($Exports | Where-Object { $_.Parameters["NoHyperLinkConversion"] -ne "*" }).Count | Should -Be 0
+        }
         It "writes nothing to the pipeline by default" {
             (Invoke-OZOScript $script:Everything).Output.Count | Should -Be 0
         }
@@ -291,7 +469,7 @@ Describe "Process" {
         It "makes the same changes without -WhatIf, so the test above can fail" {
             $global:OZOTestState.Container = $script:Container
             $Run = Invoke-OZOScript $script:Everything
-            @($Run.Changes | ForEach-Object { $_.Command } | Sort-Object -Unique) | Should -Be @($script:OZOTestChanges | Sort-Object)
+            @($Run.Changes | ForEach-Object { $_.Command } | Sort-Object -Unique) | Should -Be @($script:OZOTestChanges | Where-Object { $_ -ne "Remove-ADUser" } | Sort-Object)
         }
         It "still fails on an invalid configuration" {
             (Invoke-OZOScript '{' @{ WhatIf = $true }).ExitCode | Should -Be 1
@@ -302,6 +480,7 @@ Describe "Process" {
         It "never shows a password when <Label>" -ForEach @(
             @{ Label = "the run succeeds"; Json = '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":"S3cret-Canary!"}]}'; Failure = $null }
             @{ Label = "the user can't be created"; Json = '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":"S3cret-Canary!"}]}'; Failure = "New-ADUser" }
+            @{ Label = "the password is rejected"; Json = '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":"S3cret-Canary!"}]}'; Failure = "Set-ADAccountPassword" }
             @{ Label = "the lookup fails"; Json = '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":"S3cret-Canary!"}]}'; Failure = "Get-ADUser" }
             @{ Label = "the JSON is invalid after the password"; Json = '{"ADUsers":[{"SamAccountName":"m","Password":"S3cret-Canary!"]}'; Failure = $null }
             @{ Label = "the password isn't quoted"; Json = '{"ADUsers":[{"SamAccountName":"m","Password":S3cret-Canary!}]}'; Failure = $null }
@@ -317,6 +496,18 @@ Describe "Process" {
             $Shown | Should -Match "Process complete"
             $Shown | Should -Not -Match "Canary"
         }
+        It "gives no command a password as text, so module logging can't record it" {
+            $Folder = New-OZOTestFolder -Configuration @{ ADGroups = @(@{ Name = "G"; Path = "DC=x"; Scope = 1 }); ADUsers = @((New-OZOTestUser -Extra @{ Groups = @("G"); PasswordNeverExpires = $true }), (New-OZOTestUser -SamAccountName "two" -Extra @{ Password = @("S3cret-Canary!") })) }
+            $TracePath = Join-Path -Path $Folder -ChildPath "trace.txt"
+            $Splat = @{ Configuration = (Join-Path -Path $Folder -ChildPath "config.json"); OutDir = $Folder }
+            Assert-OZOTestSafe
+            # The trace holds every argument that PowerShell binds to a command, which is what module logging records
+            Trace-Command -Name ParameterBinding -FilePath $TracePath -Expression { $null = & $script:ScriptPath @Splat }
+            $Trace = Get-Content -LiteralPath $TracePath -Raw
+            $Trace | Should -Match "mmartinez"
+            $Trace | Should -Match "Set-ADAccountPassword"
+            $Trace | Should -Not -Match "Canary"
+        }
         It "refuses a password that isn't text" {
             $Run = Invoke-OZOScript '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":["a","b"]}]}'
             $Run.ExitCode | Should -Be 1
@@ -326,7 +517,7 @@ Describe "Process" {
         It "accepts a password that is a number, as 0.0.2 did" {
             $Run = Invoke-OZOScript '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":12345678}]}'
             $Run.ExitCode | Should -Be 0
-            [System.Net.NetworkCredential]::new("", $Run.Changes[0].Parameters.AccountPassword).Password | Should -BeExactly "12345678"
+            [System.Net.NetworkCredential]::new("", $Run.Changes[1].Parameters.NewPassword).Password | Should -BeExactly "12345678"
         }
     }
 }
@@ -338,7 +529,7 @@ Describe "Child process" {
     It "exits with 0 when every row succeeds" {
         $Run = Invoke-OZOChild $script:Everything
         $Run.ExitCode | Should -Be 0 -Because $Run.Text
-        $Run.Changes.Count | Should -Be 10
+        $Run.Changes.Count | Should -Be 12
         $Run.Files.Count | Should -Be 1
     }
     It "exits with 0 when every object already exists" {

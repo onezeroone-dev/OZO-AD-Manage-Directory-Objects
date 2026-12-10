@@ -182,7 +182,7 @@
             "Title":"IT Director",
             "EmployeeID":439938,
             "SamAccountName":"mmartinez",
-            "Password":"y;UA36NEE[Xr&1!_",
+            "Password":"",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[
                 "IT AD Delegates",
@@ -197,7 +197,7 @@
             "Title":"IT Server Engineer",
             "EmployeeID":372533,
             "SamAccountName":"phardy",
-            "Password":"!ePp9_#Q4x4]CJyC",
+            "Password":"",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[
                 "IT AD Delegates",
@@ -213,13 +213,19 @@
             "Title":"IT Workstation Engineer",
             "EmployeeID":232908,
             "SamAccountName":"drichards",
-            "PasswordNeverExpires":true,
-            "Password":"b)q0iC5!:Bu@_[F$",
+            "Password":"",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[
                 "IT Share Modify",
                 "IT Workstations Local Administrators"
             ]
+        },
+        {
+            "GivenName":"Backup Service",
+            "SamAccountName":"svc-backup",
+            "PasswordNeverExpires":true,
+            "Password":"",
+            "Path":"OU=Service Accounts,DC=contoso,DC=com"
         }
     ]
 }

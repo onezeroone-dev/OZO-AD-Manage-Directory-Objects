@@ -20,14 +20,14 @@ If ((New-Object -TypeName Security.Principal.WindowsPrincipal -ArgumentList ([Se
 
 # List the fake modules and their commands
 $script:OZOTestModules = [Ordered]@{
-    ActiveDirectory = @("Get-ADDomain", "Get-ADOrganizationalUnit", "Get-ADComputer", "Get-ADGroup", "Get-ADUser", "Get-ADObject", "New-ADOrganizationalUnit", "New-ADComputer", "New-ADObject", "New-ADGroup", "New-ADUser", "Add-ADGroupMember", "Move-ADObject")
+    ActiveDirectory = @("Get-ADRootDSE", "Get-ADDomain", "Get-ADOrganizationalUnit", "Get-ADComputer", "Get-ADGroup", "Get-ADUser", "Get-ADObject", "New-ADOrganizationalUnit", "New-ADComputer", "New-ADObject", "New-ADGroup", "New-ADUser", "Set-ADAccountPassword", "Set-ADUser", "Remove-ADUser", "Add-ADGroupMember", "Move-ADObject")
     GroupPolicy     = @("Get-GPO", "New-GPO", "New-GPLink")
     ImportExcel     = @("Export-Excel")
     OZO             = @("Get-OZO8601Date")
     OZOLogger       = @("New-OZOLogger")
 }
 # List the commands that change the directory
-$script:OZOTestChanges = @($script:OZOTestModules.Values | ForEach-Object { $_ } | Where-Object { $_ -match '^(New|Add|Move)-' -and $_ -ne "New-OZOLogger" })
+$script:OZOTestChanges = @($script:OZOTestModules.Values | ForEach-Object { $_ } | Where-Object { $_ -match '^(New|Add|Move|Set|Remove)-' -and $_ -ne "New-OZOLogger" })
 
 # Initialize-OZOTest function
 Function Initialize-OZOTest {
@@ -70,9 +70,14 @@ Function Remove-OZOTest {
 
 # Reset-OZOTestState function
 Function Reset-OZOTestState {
-    # Existing holds "class:name" for each object in the fake directory, Failures holds an error message for each "command" or "command|target" that must fail
+    # Existing holds "class:name" for each object in the fake directory, Users holds each user that the script created, by GUID, Rejected holds the SamAccountName of each user whose password must be rejected, Guids is "none" or "empty" for a New-ADUser that returns no object or no GUID, Server is the domain controller that answers, ConsoleErrors makes the logger write errors and warnings to the console, Failures holds an error message for each "command" or "command|target" that must fail
     $global:OZOTestState = [PSCustomObject]@{
         Existing  = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+        Users     = @{}
+        Guids     = $null
+        Server    = "dc1.contoso.com"
+        ConsoleErrors = $false
+        Rejected  = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         Failures  = @{}
         Calls     = [System.Collections.Generic.List[PSCustomObject]]::new()
         Log       = [System.Collections.Generic.List[PSCustomObject]]::new()
