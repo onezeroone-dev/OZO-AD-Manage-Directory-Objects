@@ -17,7 +17,8 @@ None.
 ## Next steps
 
 1. Done 2026-12-10: merged and released on GitHub.
-2. The human: update the Unified AD JSON Schema page on onezeroone.dev.
+2. Done 2026-12-10: the human updated the Unified AD JSON Schema page on
+   onezeroone.dev, and the consultant checked it.
 3. The human, optional: the GitHub description ("users and groups") is out of
    date; Lawra suggests "Creates Active Directory objects from a JSON
    configuration file." The remote branch `password-expiry` can be deleted if
