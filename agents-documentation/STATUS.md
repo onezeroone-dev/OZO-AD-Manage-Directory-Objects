@@ -18,10 +18,6 @@ None.
 1. **1.1.0, when the human wants it:** an opt-in key that makes new users
    change their password at first logon (DECISIONS.md D7). When it's released,
    the schema page needs the new key too.
-2. The human, optional: the GitHub description ("users and groups") is out of
-   date; Lawra suggests "Creates Active Directory objects from a JSON
-   configuration file." The remote branch `password-expiry` can be deleted if
-   nothing on it is needed.
 
 OZO Lab is raising its pins to 1.0.0
 (`~/Git/Orchestrator/claude/global-projects/ozo-lab/PINS.md`); nothing to do
