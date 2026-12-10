@@ -6,7 +6,7 @@ Newest first. Use 3–6 lines per session.
 
 - Agents: consultant
 - Released [1.0.0 on GitHub](https://github.com/onezeroone-dev/OZO-AD-Manage-Directory-Objects/releases/tag/v1.0.0) (PR #3, merge commit `f625cc9`); `development` was rebuilt from `main`.
-- The publishing tool's `-WhatIf` run passed every check. Next: the human publishes to the Gallery.
+- The publishing tool's `-WhatIf` run passed every check. The human published to the Gallery; `-VerifyOnly` and a separate signature and byte check both passed. Pins handed to OZO Lab.
 
 ## 2026-12-09 (third session)
 
