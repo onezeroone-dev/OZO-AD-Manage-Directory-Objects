@@ -70,13 +70,15 @@ Function Remove-OZOTest {
 
 # Reset-OZOTestState function
 Function Reset-OZOTestState {
-    # Existing holds "class:name" for each object in the fake directory, Users holds each user that the script created, by GUID, Rejected holds the SamAccountName of each user whose password must be rejected, Guids is "none" or "empty" for a New-ADUser that returns no object or no GUID, Server is the domain controller that answers, ConsoleErrors makes the logger write errors and warnings to the console, Failures holds an error message for each "command" or "command|target" that must fail
+    # Existing holds "class:name" for each object in the fake directory, Users holds each user that the script created, by GUID, Rejected holds the SamAccountName of each user whose password must be rejected, Guids is "none" or "empty" for a New-ADUser that returns no object or no GUID, Server is the domain controller that answers, ConsoleErrors makes the logger write errors and warnings to the console, LoggerBroken makes it raise a .NET exception, NoReport makes Export-Excel write no file, Failures holds an error message for each "command" or "command|target" that must fail
     $global:OZOTestState = [PSCustomObject]@{
         Existing  = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         Users     = @{}
         Guids     = $null
         Server    = "dc1.contoso.com"
         ConsoleErrors = $false
+        LoggerBroken = $false
+        NoReport  = $false
         Rejected  = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         Failures  = @{}
         Calls     = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -137,22 +139,24 @@ Function Invoke-OZOScript ([Object]$Configuration, [Hashtable]$Arguments = @{}) 
     }
 }
 
-# Invoke-OZOChild function; runs a copy of the script with -File in a new process of the same PowerShell and returns what happened
-Function Invoke-OZOChild ([Object]$Configuration, [String[]]$Arguments = @(), [Hashtable]$State = @{}, [Switch]$DefaultConfiguration) {
+# Invoke-OZOChild function; runs a copy of the script with -File in a new process of the same PowerShell and returns what happened. InputText is sent to the process, which reads it only if the script or the session asks; HostArguments go to PowerShell itself
+Function Invoke-OZOChild ([Object]$Configuration, [String[]]$Arguments = @(), [Hashtable]$State = @{}, [Switch]$DefaultConfiguration, [String[]]$InputText, [String[]]$HostArguments = @("-NonInteractive")) {
     Assert-OZOTestSafe
     $Folder = New-OZOTestFolder -Configuration $Configuration -FileName "ozo-ad-manage-directory-objects.json"
     $Copy = Join-Path -Path $Folder -ChildPath "ozo-ad-manage-directory-objects.ps1"
     Copy-Item -LiteralPath $script:ScriptPath -Destination $Copy
-    $Saved = @{ Existing = @(); Failures = @{}; SafeRoot = $script:Root; CallFile = (Join-Path -Path $Folder -ChildPath "calls.txt") }
+    $Saved = @{ Existing = @(); Failures = @{}; SafeRoot = $script:Root; CallFile = (Join-Path -Path $Folder -ChildPath "calls.txt"); Container = @(); LoggerBroken = $false }
     ForEach ($Key in $State.Keys) { $Saved[$Key] = $State[$Key] }
     $StateFile = Join-Path -Path $Folder -ChildPath "state.json"
     ConvertTo-Json -InputObject $Saved -Depth 5 | Set-Content -LiteralPath $StateFile
-    $Launch = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $Copy, "-OutDir", $Folder)
+    $Launch = @("-NoProfile", "-ExecutionPolicy", "Bypass") + $HostArguments + @("-File", $Copy, "-OutDir", $Folder)
     If ($DefaultConfiguration -eq $false) { $Launch += @("-Configuration", (Join-Path -Path $Folder -ChildPath "ozo-ad-manage-directory-objects.json")) }
     $Launch += $Arguments
     $env:OZO_TEST_STATE = $StateFile
     Try {
-        $Text = @(& (Get-Process -Id $PID).Path @Launch 2>&1 | ForEach-Object { [String]$_ }) -join "`n"
+        $Exe = (Get-Process -Id $PID).Path
+        $Text = @(If ($PSBoundParameters.ContainsKey("InputText")) { $InputText | & $Exe @Launch 2>&1 } Else { & $Exe @Launch 2>&1 }) | ForEach-Object { [String]$_ }
+        $Text = @($Text) -join "`n"
         $ExitCode = $LASTEXITCODE
     } Finally {
         $env:OZO_TEST_STATE = $null
@@ -164,6 +168,79 @@ Function Invoke-OZOChild ([Object]$Configuration, [String[]]$Arguments = @(), [H
         Calls    = $Calls
         Changes  = @($Calls | Where-Object { $script:OZOTestChanges -contains ($_ -split '\|')[0] })
         Files    = @(Get-ChildItem -LiteralPath $Folder -Filter "*.xlsx")
+    }
+}
+
+# Invoke-OZOConfirm function; runs the script with -Confirm and -PassThru in a new runspace of this process, answers its prompts and returns what happened. Answers holds Y, N, or X for an answer that can't be read, for each prompt, in order; every prompt after those is answered Default
+Function Invoke-OZOConfirm ([Object]$Configuration, [String]$Answers = "", [String]$Default = "Y", [Object[]]$Container = @()) {
+    Assert-OZOTestSafe
+    If ($null -eq ('OZOTestConfirmHost' -as [Type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Collections.ObjectModel; using System.Globalization; using System.Management.Automation; using System.Management.Automation.Host; using System.Security;
+public class OZOTestConfirmUI : PSHostUserInterface {
+    public Queue<char> Answers = new Queue<char>(); public char Default = 'N'; public List<string> Prompts = new List<string>();
+    public override PSHostRawUserInterface RawUI { get { return null; } }
+    public override int PromptForChoice(string caption, string message, Collection<ChoiceDescription> choices, int defaultChoice) { Prompts.Add(message); char answer = Answers.Count > 0 ? Answers.Dequeue() : Default; if (answer == 'X') { throw new InvalidOperationException("no answer"); } return answer == 'Y' ? 0 : 2; }
+    public override Dictionary<string, PSObject> Prompt(string caption, string message, Collection<FieldDescription> descriptions) { throw new NotSupportedException(); }
+    public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName) { throw new NotSupportedException(); }
+    public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName, PSCredentialTypes types, PSCredentialUIOptions options) { throw new NotSupportedException(); }
+    public override string ReadLine() { throw new NotSupportedException(); }
+    public override SecureString ReadLineAsSecureString() { throw new NotSupportedException(); }
+    public override void Write(string value) { }
+    public override void Write(ConsoleColor foreground, ConsoleColor background, string value) { }
+    public override void WriteLine(string value) { }
+    public override void WriteErrorLine(string value) { }
+    public override void WriteDebugLine(string value) { }
+    public override void WriteProgress(long sourceId, ProgressRecord record) { }
+    public override void WriteVerboseLine(string value) { }
+    public override void WriteWarningLine(string value) { }
+}
+public class OZOTestConfirmHost : PSHost {
+    public OZOTestConfirmUI ConfirmUI = new OZOTestConfirmUI(); private Guid id = Guid.NewGuid();
+    public override CultureInfo CurrentCulture { get { return CultureInfo.CurrentCulture; } }
+    public override CultureInfo CurrentUICulture { get { return CultureInfo.CurrentUICulture; } }
+    public override Guid InstanceId { get { return id; } }
+    public override string Name { get { return "OZOTestConfirmHost"; } }
+    public override PSHostUserInterface UI { get { return ConfirmUI; } }
+    public override Version Version { get { return new Version(1, 0); } }
+    public override void EnterNestedPrompt() { }
+    public override void ExitNestedPrompt() { }
+    public override void NotifyBeginApplication() { }
+    public override void NotifyEndApplication() { }
+    public override void SetShouldExit(int exitCode) { }
+}
+'@
+    }
+    $Folder = New-OZOTestFolder -Configuration $Configuration
+    $Saved = @{ Existing = @(); Failures = @{}; SafeRoot = $script:Root; CallFile = (Join-Path -Path $Folder -ChildPath "calls.txt"); Container = $Container; LoggerBroken = $false }
+    $StateFile = Join-Path -Path $Folder -ChildPath "state.json"
+    ConvertTo-Json -InputObject $Saved -Depth 5 | Set-Content -LiteralPath $StateFile
+    $ConfirmHost = [OZOTestConfirmHost]::new()
+    ForEach ($Answer in $Answers.ToCharArray()) { $ConfirmHost.ConfirmUI.Answers.Enqueue($Answer) }
+    $ConfirmHost.ConfirmUI.Default = [Char]$Default
+    $Runspace = [RunspaceFactory]::CreateRunspace($ConfirmHost)
+    $Shell = [PowerShell]::Create()
+    $env:OZO_TEST_STATE = $StateFile
+    Try {
+        $Runspace.Open()
+        $Shell.Runspace = $Runspace
+        # Only the fake modules can be loaded: the real ones would come later in the path, and the #Requires lines find these first
+        $null = $Shell.AddCommand($script:ScriptPath).AddParameter("Configuration", (Join-Path -Path $Folder -ChildPath "config.json")).AddParameter("OutDir", $Folder).AddParameter("Confirm").AddParameter("PassThru")
+        $Output = @($Shell.Invoke())
+        $Errors = @($Shell.Streams.Error)
+    } Finally {
+        $env:OZO_TEST_STATE = $null
+        $Shell.Dispose()
+        $Runspace.Dispose()
+    }
+    $Calls = @(If (Test-Path -LiteralPath $Saved.CallFile) { Get-Content -LiteralPath $Saved.CallFile })
+    return [PSCustomObject]@{
+        Output  = $Output
+        Errors  = $Errors
+        Prompts = @($ConfirmHost.ConfirmUI.Prompts)
+        Calls   = $Calls
+        Changes = @($Calls | Where-Object { $script:OZOTestChanges -contains ($_ -split '\|')[0] })
+        Files   = @(Get-ChildItem -LiteralPath $Folder -Filter "*.xlsx")
     }
 }
 

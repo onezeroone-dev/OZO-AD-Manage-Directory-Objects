@@ -86,3 +86,34 @@ not found), json-leak (parse error text logged), nest-existing (nests groups
 that already existed), dnsroot (UPN from `Name`), nodefault (no
 `ADUserDefaults`), truthy (`$false` expiry dropped), move-nogate (moves skip
 `ShouldProcess`), default-cfg, pwd-leak, noexit, movefail.
+
+## Lab run 2 (2026-12-09, Verified on the lab DC, 5.1)
+
+- A rejected password: exit 1, no account left, and the same on a rerun. A
+  corrected password then created the user.
+- Finished accounts: `userAccountControl` 512, or 66048 with
+  `PasswordNeverExpires`; no `PASSWD_NOTREQD`; the password works.
+- BOM-less UTF-8 names arrive intact (checked by code point).
+- Malformed JSON with a marker: nothing in the event logs or the output.
+- A GPO links to an OU made in the same run.
+- **PowerShell 7 can't run the script:** `#Requires` says "The module
+  'GroupPolicy' cannot be found" even with RSAT installed, because that module
+  loads there only through Windows PowerShell compatibility. Tested on the lab
+  client, 7.6.11. Whether 0.0.2, which didn't require it, ran there is unknown.
+- The lab's test objects are under `OU=T101`.
+
+## Mutants, second session (Pshelly, all killed on 5.1)
+
+`utf8-*` and `json-pipe` survive on PowerShell 7, where they're equivalent
+(`json-pipe`: Inferred): judge them on 5.1. Harness: the scratchpad, rebuilt
+from these descriptions.
+
+- **Password:** pw-noremove, pw-removename, pw-noenable, pw-notreqd-new,
+  pw-notreqd-set, pw-noreset, pw-quiet, pw-left-quiet, pw-leak,
+  pw-enabledfirst, pw-label, pw-confirm, pw-removeany, guid-null, guid-empty.
+- **JSON:** utf8-lenient, utf8-none, utf8-nofallback, utf8-relpath, json-bind,
+  json-pipe, json-nounwrap.
+- **Late errors and rows:** row-nolog, row-late, late-now, late-drop,
+  late-nosafe, late-nofail (replaces movefail).
+- **Report:** cell-raw, cell-passthru, cell-link.
+- **One DC:** dc-password, dc-dynamic, dc-noname, dc-lostserver.

@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-09 (second session)
+
+- Agents: consultant, Pshelly, PaulBlart, Commela, Lawra, Contesta
+- Fixed the half-made account left by a rejected password, JSON encoding and PaulBlart's compatible findings; all proven on the lab DC.
+- Documentation rewritten (Commela), reviewed by Lawra and PaulBlart: clear to release. Contesta's audit ran last.
+
 ## 2026-12-09
 
 - Agents: consultant, Pshelly

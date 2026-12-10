@@ -155,7 +155,7 @@ With `-PassThru`, the script also writes one `OZOADObjectResult` object to the p
 |Code|Meaning|
 |----|-------|
 |0|Every entry succeeded. An object that already exists counts as a success.|
-|1|The configuration or the environment is invalid, an entry failed, a default object couldn't be moved, or the report couldn't be written.|
+|1|The configuration or the environment is invalid, an entry failed, a default object couldn't be moved, the report couldn't be written, or an unexpected error stopped the script.|
 
 ### Messages
 Messages are written to the Windows Event Log:

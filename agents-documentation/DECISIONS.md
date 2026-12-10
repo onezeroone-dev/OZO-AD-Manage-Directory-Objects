@@ -93,3 +93,24 @@ supersedes the old one, and note that in the old entry.
   - README drops OZOAD and OZOFiles (unused).
 - **Supersedes:** the version (0.1.0) in D1's plan, and D2 (the branch is now
   `development`).
+
+## D6: The rejected-password fix and the security fixes (2026-12-09, the consultant)
+
+- **Decision:**
+  - A user is created disabled and without a password, then gets its
+    password, then is enabled. If a later step fails, the account is removed
+    by the GUID this run received, **never by name**, so nobody else's account
+    can be deleted.
+  - One domain controller (from `Get-ADRootDSE`) serves a whole run, because
+    three calls per user could otherwise reach a DC that hasn't replicated.
+  - PaulBlart's findings that don't change what operators get were fixed at
+    once; the ones that do wait for the human (STATUS.md, "Open questions").
+  - The configuration is read as strict UTF-8, falling back to the old
+    reading, and parsed with `JsonObject.ConvertFromJson`, because module
+    logging records everything bound to `ConvertFrom-Json`, passwords
+    included.
+  - If the report can't be written, every row goes to the event log.
+- **Alternatives:** leave the account and say so in the row; use the PDC
+  emulator (the GPO cmdlets' own default) for everything.
+- **Why:** a rerun should retry, not report "already exists".
+- **Revisit if:** a site whose nearest DC is read-only reports GPO failures.

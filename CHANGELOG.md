@@ -18,6 +18,7 @@
 |2026-Dec-09|1.0.0|Changed: the copyright and license notices name the copyright holder and say GPL-2.0-only. The license is still the GNU General Public License, version 2.|
 |2026-Dec-09|1.0.0|Fixed: a computer entry no longer crashes the script.|
 |2026-Dec-09|1.0.0|Fixed: a user whose password is rejected no longer leaves a disabled account, which the next run skipped as one that already exists; the script removes the account, so the next run can try again.|
+|2026-Dec-09|1.0.0|Fixed: with `-Confirm` in a session that can't prompt, each entry fails and the script exits with code 1. An unexpected error also makes it exit with code 1.|
 |2026-Dec-09|1.0.0|Fixed: in Windows PowerShell 5.1, accented characters in a UTF-8 configuration file, and the default configuration path.|
 |2026-Dec-09|1.0.0|Security: PowerShell's module logging no longer records the passwords in the configuration, and the report's cells are never written as formulas or links.|
 |2026-Sep-28|0.0.2|Documentation updates.|

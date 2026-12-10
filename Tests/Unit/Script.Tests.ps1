@@ -188,9 +188,68 @@ Describe "Process" {
         }
         It "reads a configuration whose path has brackets" {
             $Folder = New-OZOTestFolder -Configuration @{ ADOrganizationalUnits = @(@{ Name = "A"; Path = "DC=x" }) } -FileName "lab [1].json"
+            # A path with wildcards would match this file instead
+            [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath "lab 1.json"), '{"ADGroups":[]}')
             $Run = Invoke-OZOScript '{}' @{ Configuration = (Join-Path -Path $Folder -ChildPath "lab [1].json") }
             $Run.ExitCode | Should -Be 0
             $Run.Changes.Count | Should -Be 1
+        }
+        It "fails on a list of two configurations, and changes nothing" {
+            $Run = Invoke-OZOScript '[{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1}]},{"ADGroups":[]}]'
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+            $Run.Changes.Count | Should -Be 0
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Invalid JSON in *config.json."
+        }
+        It "fails on an ADUserDefaults that is null" {
+            $Run = Invoke-OZOScript '{"ADUserDefaults":null}'
+            $Run.ExitCode | Should -Be 1
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -Be "ADUserDefaults must be a JSON object."
+        }
+        It "fails when the output folder is a file" {
+            $Run = Invoke-OZOScript '{}' @{ OutDir = $script:ExamplePath }
+            $Run.ExitCode | Should -Be 1
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Output directory * is invalid or inaccessible."
+        }
+        It "fails when the output folder isn't in the file system, even from that location" {
+            Push-Location -LiteralPath "Registry::"
+            Try {
+                $Run = Invoke-OZOScript '{}' @{ OutDir = "Registry::HKEY_CURRENT_USER" }
+            } Finally {
+                Pop-Location
+            }
+            $Run.ExitCode | Should -Be 1
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Output directory * is invalid or inaccessible."
+        }
+        It "writes the report to a folder relative to the PowerShell location" {
+            $Folder = New-OZOTestFolder -Configuration '{}'
+            Push-Location -LiteralPath $Folder
+            Try {
+                $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = "A"; Path = "DC=x"; Scope = 1 }) } @{ OutDir = "." }
+            } Finally {
+                Pop-Location
+            }
+            $Run.ExitCode | Should -Be 0
+            @(Get-ChildItem -LiteralPath $Folder -Filter "*.xlsx").Count | Should -Be 1
+        }
+        It "lets a calling script catch an unexpected exception, with exit code 1" {
+            $global:OZOTestState.LoggerBroken = $true
+            $Run = Invoke-OZOScript '{}' @{ PassThru = $true }
+            $Run.Crash | Should -Not -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 1
+        }
+        It "lets a calling script catch an error that the operator's preferences made terminating" {
+            $global:OZOTestState.ConsoleErrors = $true
+            $OldError = $global:ErrorActionPreference
+            Try {
+                $global:ErrorActionPreference = "Stop"
+                $Run = Invoke-OZOScript '{"ADUsers":[{"Password":"S3cret-Canary!"'
+            } Finally {
+                $global:ErrorActionPreference = $OldError
+            }
+            $Run.Crash | Should -Not -BeNullOrEmpty
+            [String]$Run.Crash | Should -BeLike "Invalid JSON in *config.json."
+            ($Run.Crash | Format-List -Property * -Force | Out-String) | Should -Not -Match "Canary"
         }
         It "reads a list of one configuration, as ConvertFrom-Json in PowerShell 7 did" {
             $Run = Invoke-OZOScript '[{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1}]}]'
@@ -322,6 +381,12 @@ Describe "Process" {
             $Run.ExitCode | Should -Be 0
             @($Run.Changes | ForEach-Object { $_.Target + " > " + $_.Parameters.TargetPath }) | Should -Be @("CN=Guest,CN=Users,DC=contoso,DC=com > OU=U", "CN=DnsAdmins,CN=Users,DC=contoso,DC=com > OU=G")
         }
+        It "moves them after every group has been added to its parents" {
+            $Run = Invoke-OZOScript $script:Everything
+            $Commands = @($Run.Changes | ForEach-Object { $_.Command })
+            $Commands | Should -Contain "Add-ADGroupMember"
+            [Array]::LastIndexOf($Commands, "Add-ADGroupMember") | Should -BeLessThan ([Array]::IndexOf($Commands, "Move-ADObject"))
+        }
         It "moves nothing when the configuration has <Label>" -ForEach @(
             @{ Label = "no ADDefaultObjectsOUs"; Json = '{}' }
             @{ Label = "a null ADDefaultObjectsOUs"; Json = '{"ADDefaultObjectsOUs":null}' }
@@ -385,6 +450,12 @@ Describe "Process" {
             $Run.ExitCode | Should -Be 1
             @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Failed to write *.xlsx with error disk full"
         }
+        It "fails when Export-Excel writes no file" {
+            $global:OZOTestState.NoReport = $true
+            $Run = Invoke-OZOScript $script:Everything
+            $Run.ExitCode | Should -Be 1
+            @($Run.Log | Where-Object { $_.Level -eq "Error" }).Message | Should -BeLike "Failed to write *.xlsx with error The file does not exist."
+        }
         It "logs every result before the error when the report can't be written" {
             $global:OZOTestState.Failures["Export-Excel"] = "disk full"
             $global:OZOTestState.Failures["New-ADComputer"] = "denied"
@@ -423,6 +494,23 @@ Describe "Process" {
             $Run.Files.Count | Should -Be $Files
             @($Run.Log | Where-Object { $_.Level -eq "Error" }).Count | Should -Be $Errors
             $Run.Log[-1].Message | Should -Be "Process complete with errors."
+            # Each message that couldn't be written to the console is shown another way
+            Should -Invoke -CommandName Out-Host -Times $Errors -Exactly -ParameterFilter { [String]$PesterBoundParameters["InputObject"] -like "Failed to *" }
+            Should -Invoke -CommandName Out-Host -Times 1 -Exactly -ParameterFilter { [String]$PesterBoundParameters["InputObject"] -eq "Process complete with errors." }
+        }
+        It "succeeds with nothing to do when the operator's preferences stop on every warning" {
+            $global:OZOTestState.ConsoleErrors = $true
+            $OldWarning = $global:WarningPreference
+            Try {
+                $global:WarningPreference = "Stop"
+                $Run = Invoke-OZOScript '{}'
+            } Finally {
+                $global:WarningPreference = $OldWarning
+            }
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 0
+            $Run.Log[-1].Message | Should -Be "Process complete."
+            Should -Invoke -CommandName Out-Host -Times 1 -Exactly -ParameterFilter { [String]$PesterBoundParameters["InputObject"] -eq "No objects were processed." }
         }
         It "writes no formula and no hyperlink to the report, but returns the text unchanged" {
             $global:OZOTestState.Failures["New-ADGroup"] = '=HYPERLINK("http://example.com")'
@@ -476,6 +564,58 @@ Describe "Process" {
         }
     }
 
+    Context "Confirm" {
+        It "changes nothing, and says so, when the operator declines everything" {
+            $Run = Invoke-OZOConfirm $script:Everything -Default "N" -Container $script:Container
+            $Run.Errors | Should -BeNullOrEmpty
+            # Seven objects, two moves and the report
+            $Run.Prompts.Count | Should -Be 10
+            $Run.Changes.Count | Should -Be 0
+            $Run.Files.Count | Should -Be 0
+            @($Run.Calls | Where-Object { $_ -like "Export-Excel*" }).Count | Should -Be 0
+            @($Run.Output | ForEach-Object { $_.Messages -join "; " }) | Should -Be @("Organizational Unit creation declined", "Computer creation declined", "Contact creation declined", "Group creation declined", "Group creation declined", "Group Policy Object creation declined", "User creation declined")
+            @($Run.Output | Where-Object { $_.Success -eq $false }).Count | Should -Be 0
+        }
+        It "changes everything when the operator accepts everything, with one prompt for each change" {
+            $Run = Invoke-OZOConfirm $script:Everything -Container $script:Container
+            $Run.Errors | Should -BeNullOrEmpty
+            # Seven objects, a link, two group members, two moves and the report
+            $Run.Prompts.Count | Should -Be 13
+            # A user takes three commands
+            $Run.Changes.Count | Should -Be 14
+            $Run.Files.Count | Should -Be 1
+            @($Run.Output | Where-Object { $_.Messages.Count -gt 0 }).Count | Should -Be 0
+        }
+        It "doesn't add a declined user to its groups" {
+            $Run = Invoke-OZOConfirm $script:Everything -Answers "YYYYYYYN"
+            $Run.Prompts[7] | Should -Match "Create User"
+            $Run.Output[6].Messages | Should -Be @("User creation declined")
+            @($Run.Changes | Where-Object { $_ -like "*-ADUser|*" }).Count | Should -Be 0
+            @($Run.Changes | Where-Object { $_ -like "Add-ADGroupMember|*" }) | Should -Be @("Add-ADGroupMember|Parent<Child")
+            $Run.Files.Count | Should -Be 1
+        }
+        It "fails only the row whose prompt can't be answered" {
+            $Run = Invoke-OZOConfirm $script:Everything -Answers "YYYYYYYXX"
+            @($Run.Output | Where-Object { $_.Success -eq $false } | ForEach-Object { $_.ObjectType + " " + $_.Name }) | Should -Be @("Group Child", "User Mae Martinez")
+            $Run.Output[3].Messages[0] | Should -BeLike "Asking for approval failed with error *no answer*"
+            $Run.Output[6].Messages[0] | Should -BeLike "Asking for approval failed with error *no answer*"
+            @($Run.Changes | Where-Object { $_ -match 'ADUser|^Add-ADGroupMember' }).Count | Should -Be 0
+            $Run.Files.Count | Should -Be 1
+        }
+        It "doesn't link a declined GPO" {
+            $Run = Invoke-OZOConfirm $script:Everything -Answers "YYYYYN"
+            $Run.Output[5].Messages | Should -Be @("Group Policy Object creation declined")
+            @($Run.Changes | Where-Object { $_ -like "New-GP*" }).Count | Should -Be 0
+        }
+        It "counts a declined link or group member as a success, with a message" {
+            $Run = Invoke-OZOConfirm $script:Everything -Answers "YYYYYYNYNN"
+            $Run.Prompts.Count | Should -Be 11
+            @($Run.Changes | Where-Object { $_ -match '^(Add-ADGroupMember|New-GPLink)' }).Count | Should -Be 0
+            @($Run.Output | ForEach-Object { $_.Messages -join "; " }) | Should -Be @("", "", "", "Adding to the Parent group declined", "", "Linking to OU=A,DC=x declined", "Adding to the Parent group declined")
+            @($Run.Output | Where-Object { $_.Success -eq $false }).Count | Should -Be 0
+        }
+    }
+
     Context "Passwords" {
         It "never shows a password when <Label>" -ForEach @(
             @{ Label = "the run succeeds"; Json = '{"ADUsers":[{"SamAccountName":"m","Surname":"M","Path":"DC=x","Password":"S3cret-Canary!"}]}'; Failure = $null }
@@ -495,6 +635,22 @@ Describe "Process" {
             $Shown = (ConvertTo-Json -InputObject @($Run.Log.ToArray(), $Run.Output, $Run.Sheets) -Depth 6)
             $Shown | Should -Match "Process complete"
             $Shown | Should -Not -Match "Canary"
+        }
+        It "gives no command a password as text when <Label>" -ForEach @(
+            @{ Label = "the JSON is invalid"; Text = '{"ADUsers":[{"SamAccountName":"m","Password":"S3cret-Canary!"]}'; Log = "Invalid JSON in *" }
+            @{ Label = "the file isn't valid UTF-8"; Text = '{"ADUsers":[{"SamAccountName":"m","Surname":"' + [Char]0xEB + ' M","Path":"DC=x","Password":"S3cret-Canary!"}]}'; Log = "Process complete." }
+            @{ Label = "the file isn't valid UTF-8 or JSON"; Text = '{"ADUsers":[{"SamAccountName":"' + [Char]0xEB + ' ","Password":"S3cret-Canary!"]}'; Log = "Invalid JSON in *" }
+        ) {
+            $Folder = New-OZOTestFolder -Configuration '{}'
+            $Splat = @{ Configuration = (Join-Path -Path $Folder -ChildPath "config.json"); OutDir = $Folder }
+            [System.IO.File]::WriteAllBytes($Splat.Configuration, [System.Text.Encoding]::GetEncoding(28591).GetBytes($Text))
+            $TracePath = Join-Path -Path $Folder -ChildPath "trace.txt"
+            Assert-OZOTestSafe
+            Trace-Command -Name ParameterBinding -FilePath $TracePath -Expression { $null = & $script:ScriptPath @Splat }
+            @($global:OZOTestState.Log | Where-Object { $_.Message -like $Log }).Count | Should -Be 1
+            $Trace = Get-Content -LiteralPath $TracePath -Raw
+            $Trace | Should -Match "Get-ADRootDSE"
+            $Trace | Should -Not -Match "Canary"
         }
         It "gives no command a password as text, so module logging can't record it" {
             $Folder = New-OZOTestFolder -Configuration @{ ADGroups = @(@{ Name = "G"; Path = "DC=x"; Scope = 1 }); ADUsers = @((New-OZOTestUser -Extra @{ Groups = @("G"); PasswordNeverExpires = $true }), (New-OZOTestUser -SamAccountName "two" -Extra @{ Password = @("S3cret-Canary!") })) }
@@ -563,10 +719,62 @@ Describe "Child process" {
         $Run.Changes.Count | Should -Be 0
         $Run.Files.Count | Should -Be 0
     }
+    It "exits with 1 when an unexpected exception stops it" {
+        $Run = Invoke-OZOChild '{"ADUsers":[{"Password":"S3cret-Canary!"}]}' -State @{ LoggerBroken = $true }
+        $Run.ExitCode | Should -Be 1
+        $Run.Text | Should -Match "Guid"
+        $Run.Text | Should -Not -Match "Canary"
+        # It stopped there
+        $Run.Calls.Count | Should -Be 0
+    }
+    It "exits with 1, after trying every row, when -Confirm can't read an answer (<Label>)" -ForEach @(
+        @{ Label = "the input ends"; Splat = @{ InputText = @(); HostArguments = @() } }
+        @{ Label = "the session isn't interactive"; Splat = @{} }
+    ) {
+        $Run = Invoke-OZOChild $script:Everything -Arguments @("-Confirm") -State @{ Container = $script:Container } @Splat
+        $Run.ExitCode | Should -Be 1
+        $Run.Changes.Count | Should -Be 0
+        $Run.Files.Count | Should -Be 0
+        # The last row and the moves were reached
+        $Run.Calls | Should -Contain "Get-ADUser|mmartinez"
+        $Run.Calls | Should -Contain "Get-ADObject|CN=Users,DC=contoso,DC=com"
+        $Run.Text | Should -Not -Match "Canary"
+    }
+    It "leaves the caller's exit code and session alone when a script whose name ends in .ps1 runs it (<_>)" -ForEach @("wrapper.ps1", "my-ozo-ad-manage-directory-objects.ps1") {
+        $Folder = New-OZOTestFolder -Configuration '{'
+        $Wrapper = Join-Path -Path $Folder -ChildPath $_
+        Set-Content -LiteralPath $Wrapper -Value ("& '" + $script:ScriptPath + "' -Configuration '" + $Folder + "\config.json' -OutDir '" + $Folder + "'; 'after ' + `$LASTEXITCODE")
+        $Text = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Wrapper 2>&1 | ForEach-Object { [String]$_ })
+        $LASTEXITCODE | Should -Be 0
+        $Text | Should -Contain "after 1"
+    }
+    It "doesn't end a session that reads its commands from the input" {
+        $Folder = New-OZOTestFolder -Configuration '{'
+        $InputText = @(("& '" + $script:ScriptPath + "' -Configuration '" + $Folder + "\config.json' -OutDir '" + $Folder + "'"), "", "'STILL ' + 'HERE ' + `$LASTEXITCODE", "")
+        $Text = @($InputText | & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -Command - 2>&1 | ForEach-Object { [String]$_ })
+        $Text -join "`n" | Should -Match "STILL HERE 1"
+    }
+    It "doesn't end a session started with <_>" -ForEach @("-NoExit", "-noe") {
+        $Run = Invoke-OZOChild '{' -HostArguments @($_) -InputText @("'STILL ' + 'HERE'", "")
+        $Run.Text | Should -Match "STILL HERE"
+    }
     It "keeps exit 1, without ending the session, when another command runs it" {
         $Folder = New-OZOTestFolder -Configuration '{'
         $Command = "& '" + $script:ScriptPath + "' -Configuration '" + $Folder + "\config.json' -OutDir '" + $Folder + "'; 'after ' + `$LASTEXITCODE"
         $Text = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $Command 2>&1 | ForEach-Object { [String]$_ })
+        $Text | Should -Contain "after 1"
+    }
+    It "gives a caller that doesn't catch anything exit code 1, and lets it carry on, when an unexpected exception stops it" {
+        $Folder = New-OZOTestFolder -Configuration '{}'
+        $StateFile = Join-Path -Path $Folder -ChildPath "state.json"
+        ConvertTo-Json -InputObject @{ Existing = @(); Failures = @{}; SafeRoot = $script:Root; CallFile = $null; Container = @(); LoggerBroken = $true } | Set-Content -LiteralPath $StateFile
+        $Command = "& '" + $script:ScriptPath + "' -Configuration '" + $Folder + "\config.json' -OutDir '" + $Folder + "'; 'after ' + `$LASTEXITCODE"
+        $env:OZO_TEST_STATE = $StateFile
+        Try {
+            $Text = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $Command 2>&1 | ForEach-Object { [String]$_ })
+        } Finally {
+            $env:OZO_TEST_STATE = $null
+        }
         $Text | Should -Contain "after 1"
     }
     It "finds the default configuration file in the script's folder, where Windows PowerShell 5.1 left the path empty" {

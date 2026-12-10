@@ -155,21 +155,30 @@ Class OZOADObject {
         # Return
         return $Return
     }
-    # METHODS: Approve method; returns Approved, WhatIf or Declined
+    # METHODS: Approve method; returns Approved, WhatIf, Declined or Failed
     Hidden [String] Approve([String]$Target,[String]$Action) {
         # Local variables
         [System.Management.Automation.ShouldProcessReason] $Reason = [System.Management.Automation.ShouldProcessReason]::None
         [String] $Description = ('Performing the operation "' + $Action + '" on target "' + $Target + '".')
-        # Determine if ShouldProcess allows the change; ShouldProcess honours -WhatIf and -Confirm
-        If ($this.ScriptCmdlet.ShouldProcess($Description,$Description,"Confirm",[ref]$Reason) -eq $true) {
-            # Change is allowed; return
-            return "Approved"
-        # ElseIf determine if the change was refused because of -WhatIf
-        } ElseIf ($Reason -eq [System.Management.Automation.ShouldProcessReason]::WhatIf) {
+        # Try to ask ShouldProcess, which honours -WhatIf and -Confirm, and throws if it can't prompt the operator
+        Try {
+            # Determine if ShouldProcess allows the change
+            If ($this.ScriptCmdlet.ShouldProcess($Description,$Description,"Confirm",[ref]$Reason) -eq $true) {
+                # Change is allowed; return
+                return "Approved"
+            }
+            # Success; change is not allowed
+        } Catch {
+            # Failure; fail and return
+            $this.Fail("Asking for approval failed with error " + $_.Exception.Message)
+            return "Failed"
+        }
+        # Determine if the change was refused because of -WhatIf
+        If ($Reason -eq [System.Management.Automation.ShouldProcessReason]::WhatIf) {
             # Script is running with -WhatIf; return
             return "WhatIf"
         }
-        # The operator declined the change; return
+        # Operator declined the change; return
         return "Declined"
     }
     # METHODS: Exists method; each class overrides it
@@ -883,11 +892,15 @@ Class OZOMain {
         ForEach ($adObject in $adObjects) {
             # Get the target OU for this class of object
             [String] $Target = $Targets[[String]$adObject.ObjectClass]
-            # Determine if there is a target OU and ShouldProcess allows the move; ShouldProcess honours -WhatIf and -Confirm
-            If ([String]::IsNullOrWhiteSpace($Target) -eq $false -And $this.ScriptCmdlet.ShouldProcess($adObject.DistinguishedName,("Move to " + $Target)) -eq $true) {
-                # Move is allowed; try to move the object
+            # Determine if there is a target OU
+            If ([String]::IsNullOrWhiteSpace($Target) -eq $false) {
+                # There is a target OU; try to move the object
                 Try {
-                    Move-ADObject -Identity $adObject.DistinguishedName -TargetPath $Target -Server $this.Server -Confirm:$false -ErrorAction Stop
+                    # Determine if ShouldProcess allows the move; ShouldProcess honours -WhatIf and -Confirm, and throws if it can't prompt the operator
+                    If ($this.ScriptCmdlet.ShouldProcess($adObject.DistinguishedName,("Move to " + $Target)) -eq $true) {
+                        # Move is allowed; move the object
+                        Move-ADObject -Identity $adObject.DistinguishedName -TargetPath $Target -Server $this.Server -Confirm:$false -ErrorAction Stop
+                    }
                     # Success
                 } Catch {
                     # Failure; add an error
@@ -952,30 +965,31 @@ Class OZOMain {
             # Get the rows of this worksheet
             $Worksheet["Rows"] = @($Worksheet.Objects | Select-Object -Property @{Name=$Worksheet.Column;Expression={[OZOMain]::GetCellText($_.Name)}},Success,@{Name="Messages";Expression={[OZOMain]::GetCellText($_.Messages -Join "; ")}})
         }
-        # Determine if ShouldProcess allows the report; ShouldProcess honours -WhatIf and -Confirm
-        If ($this.ScriptCmdlet.ShouldProcess($this.excelPath,"Export Excel report") -eq $true) {
-            # Report is allowed; try to write it
-            Try {
-                # Iterate over the worksheets
+        # Try to write the report
+        Try {
+            # Determine if ShouldProcess allows the report; ShouldProcess honours -WhatIf and -Confirm, and throws if it can't prompt the operator
+            If ($this.ScriptCmdlet.ShouldProcess($this.excelPath,"Export Excel report") -eq $true) {
+                # Report is allowed; iterate over the worksheets
                 ForEach ($Worksheet in $Worksheets) {
                     # Export this worksheet; one with no rows is still written
                     $Worksheet.Rows | Export-Excel -WorksheetName $Worksheet.Name -Path $this.excelPath -NoHyperLinkConversion "*" -ErrorAction Stop
                 }
                 # Determine if the report does not exist
                 If ((Test-Path -LiteralPath $this.excelPath -PathType Leaf) -eq $false) {
-                    # Report does not exist
+                    # Report does not exist; throw, so it is handled as a failure
                     throw "The file does not exist."
                 }
-                # Success; log the report path
+                # Report exists; log the report path
                 $this.ozoLogger.Write(("For additional information, please see " + $this.excelPath + "."),"Information")
-            } Catch {
-                # Failure; add an error
-                $this.AddLateError("Failed to write " + $this.excelPath + " with error " + $_.Exception.Message)
-                # Iterate over the objects
-                ForEach ($adObject in $adObjects) {
-                    # Log this object's result, because the log is now the only record of it
-                    $this.WriteLate([OZOMain]::GetResultText($adObject),"Information")
-                }
+            }
+            # Success
+        } Catch {
+            # Failure; add an error
+            $this.AddLateError("Failed to write " + $this.excelPath + " with error " + $_.Exception.Message)
+            # Iterate over the objects
+            ForEach ($adObject in $adObjects) {
+                # Log this object's result, because the log is now the only record of it
+                $this.WriteLate([OZOMain]::GetResultText($adObject),"Information")
             }
         }
         # Determine if the session is interactive
@@ -1013,21 +1027,36 @@ If ($PSBoundParameters.ContainsKey("Configuration") -eq $false) {
     # Operator did not specify a configuration file; use the default
     $Configuration = (Join-Path -Path $PSScriptRoot -ChildPath "ozo-ad-manage-directory-objects.json")
 }
-# Create an OZOMain object; the constructor runs the whole process
-[OZOMain] $ozoMain = [OZOMain]::new($Configuration,$OutDir,$PSCmdlet)
-# Determine if the operator asked for the results
-If ($PassThru -eq $true) {
-    # Operator asked for the results; write them to the pipeline
+# Variables; Problem is an unexpected error, if any
+[OZOMain] $ozoMain = $null
+$Problem = $null
+# Try to create an OZOMain object; the constructor runs the whole process
+Try {
+    $ozoMain = [OZOMain]::new($Configuration,$OutDir,$PSCmdlet)
+    # Success
+} Catch {
+    # Failure; keep the error, because a .NET exception would otherwise let the script run on and exit with 0
+    $Problem = $_
+}
+# Determine if the process finished and the operator asked for the results
+If ($null -ne $ozoMain -And $PassThru -eq $true) {
+    # Process finished and operator asked for the results; write them to the pipeline
     $ozoMain.GetResults()
 }
 # Determine if the process failed
-If ($ozoMain.Success -eq $false) {
+If ($null -eq $ozoMain -Or $ozoMain.Success -eq $false) {
     # Process failed; get the first script named on the command line, which is the script that this PowerShell process was started to run, if any
     [String] $startedScript = ([Environment]::GetCommandLineArgs() | Where-Object { $_ -Like "*.ps1" } | Select-Object -First 1)
     # Determine if it is this script and the process was not started with -NoExit
     If ($startedScript -Match ('(^|[\\/])' + [Regex]::Escape((Split-Path -Path $PSCommandPath -Leaf)) + '$') -And @([Environment]::GetCommandLineArgs() | Where-Object { $_ -Match '^[-/]+noe' }).Count -eq 0) {
         # Process was started to run this script; set its exit code, because loading ImportExcel through #Requires makes PowerShell ignore the code given to exit
         $Host.SetShouldExit(1)
+    }
+    # Determine if an unexpected error stopped the process
+    If ($null -ne $Problem) {
+        # Unexpected error stopped the process; report it as this script's own error, which a calling script can catch, after setting the exit code for one that doesn't
+        $global:LASTEXITCODE = 1
+        $PSCmdlet.ThrowTerminatingError($Problem)
     }
     # Exit with a non-zero code so callers such as scheduled tasks can detect the failure
     exit 1

@@ -45,6 +45,16 @@ Describe "Objects" {
         }
     }
 
+    Context "Names that need escaping" {
+        It "escapes the OU name <Name> at its ends" -ForEach @(
+            @{ Name = "#1"; Expected = 'OU=\#1,DC=x' }
+            @{ Name = " A"; Expected = 'OU=\ A,DC=x' }
+            @{ Name = "A "; Expected = 'OU=A\ ,DC=x' }
+        ) {
+            (Invoke-OZOScript @{ ADOrganizationalUnits = @(@{ Name = $Name; Path = "DC=x" }) }).Sheets["OUs"][0].OU | Should -BeExactly $Expected
+        }
+    }
+
     Context "Computers" {
         It "creates a computer, where 0.0.2 crashed" {
             $Run = Invoke-OZOScript @{ ADComputers = @(@{ ComputerName = "client"; Path = "OU=Workstations,DC=contoso,DC=com" }) }
@@ -105,6 +115,12 @@ Describe "Objects" {
             $Run.Changes[0].Parameters.GroupScope | Should -Be 1
             $Run.Changes[0].Parameters.Path | Should -Be "OU=G,DC=contoso,DC=com"
         }
+        It "creates a domain local group, whose Scope is 0" {
+            $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = "A"; Path = "DC=x"; Scope = 0 }) }
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes.Count | Should -Be 1
+            $Run.Changes[0].Parameters.GroupScope | Should -Be 0
+        }
         It "nests a group in a parent that comes later in the file" {
             $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = "Child"; Path = "DC=x"; Scope = 1; Groups = @("Parent") }, @{ Name = "Parent"; Path = "DC=x"; Scope = 1 }) }
             $Run.ExitCode | Should -Be 0
@@ -152,6 +168,11 @@ Describe "Objects" {
             $Run.ExitCode | Should -Be 0
             $Run.Changes.Count | Should -Be 0
             $Run.Sheets["GPOs"][0].Messages | Should -Be "Group Policy Object already exists; skipping"
+        }
+        It "creates a GPO whose name starts another GPO's name" {
+            $null = $global:OZOTestState.Existing.Add("gpo:Print")
+            $Run = Invoke-OZOScript @{ ADGroupPolicyObjects = @(@{ Name = "P" }) }
+            @($Run.Changes | ForEach-Object { $_.Command }) | Should -Be @("New-GPO")
         }
         It "fails the row, but still makes the other links, when a link fails" {
             $global:OZOTestState.Failures["New-GPLink|P>OU=A,DC=x"] = "no such OU"

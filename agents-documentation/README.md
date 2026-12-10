@@ -46,3 +46,7 @@ Commela builds the root README credits from this list.
 
 - Claude (consultant): planning, coordination, lab runs
 - Pshelly: the 1.0.0 rewrite and the test suite
+- PaulBlart: the security review and its recheck
+- Commela: the 1.0.0 documentation
+- Lawra: the licensing, trademark and privacy review
+- Contesta: the test audit

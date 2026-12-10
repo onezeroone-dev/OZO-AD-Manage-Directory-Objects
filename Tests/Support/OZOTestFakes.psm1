@@ -23,6 +23,8 @@ Function New-OZOTestState {
         Guids     = $null
         Server    = "dc1.contoso.com"
         ConsoleErrors = $false
+        LoggerBroken = $false
+        NoReport  = $false
         Rejected  = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         Failures  = @{}
         Calls     = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -43,6 +45,8 @@ If ($null -eq (Get-Variable -Name OZOTestState -Scope Global -ErrorAction Silent
         ForEach ($Property in @($Saved.Failures.PSObject.Properties | Where-Object { $null -ne $_ })) { $global:OZOTestState.Failures[$Property.Name] = $Property.Value }
         $global:OZOTestState.SafeRoot = $Saved.SafeRoot
         $global:OZOTestState.CallFile = $Saved.CallFile
+        $global:OZOTestState.Container = @($Saved.Container)
+        $global:OZOTestState.LoggerBroken = $Saved.LoggerBroken
     }
 }
 
@@ -51,7 +55,7 @@ Function Add-OZOTestCall ([String]$Command, [System.Collections.IDictionary]$Bou
     $Copy = @{}
     ForEach ($Key in $Bound.Keys) { $Copy[$Key] = $Bound[$Key] }
     $global:OZOTestState.Calls.Add([PSCustomObject]@{ Command = $Command; Target = $Target; Parameters = $Copy })
-    If ($null -ne $global:OZOTestState.CallFile) { Add-Content -LiteralPath $global:OZOTestState.CallFile -Value ($Command + "|" + $Target) -WhatIf:$false }
+    If ($null -ne $global:OZOTestState.CallFile) { Add-Content -LiteralPath $global:OZOTestState.CallFile -Value ($Command + "|" + $Target) -WhatIf:$false -Confirm:$false }
     ForEach ($Key in @($Command, ($Command + "|" + $Target))) {
         If ($global:OZOTestState.Failures.ContainsKey($Key)) { throw [System.InvalidOperationException]::new($global:OZOTestState.Failures[$Key]) }
     }
@@ -234,7 +238,7 @@ Function Export-Excel {
     Process { If ($null -ne $InputObject) { $Rows.Add($InputObject) } }
     End {
         $global:OZOTestState.Sheets[$WorksheetName] = $Rows.ToArray()
-        ConvertTo-Json -InputObject $global:OZOTestState.Sheets -Depth 5 | Set-Content -LiteralPath $Path
+        If ($global:OZOTestState.NoReport -eq $false) { ConvertTo-Json -InputObject $global:OZOTestState.Sheets -Depth 5 | Set-Content -LiteralPath $Path -Confirm:$false }
     }
 }
 
@@ -248,6 +252,8 @@ Function Get-OZO8601Date {
 # errors and warnings to the console, where the global preferences can make them stop the caller
 Class OZOTestLogger {
     [Void] Write([String]$Message, [String]$Level) {
+        # A .NET exception, unlike one that PowerShell throws, only ends the statement that raised it
+        If ($global:OZOTestState.LoggerBroken) { $null = [Guid]::Parse("broken logger") }
         $global:OZOTestState.Log.Add([PSCustomObject]@{ Level = $Level; Message = $Message })
         If ($global:OZOTestState.ConsoleErrors -and $Level -eq "Error") { Write-Error -Message $Message }
         If ($global:OZOTestState.ConsoleErrors -and $Level -eq "Warning") { Write-Warning -Message $Message }
