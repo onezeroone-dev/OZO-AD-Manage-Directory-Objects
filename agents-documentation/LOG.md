@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-09 (third session)
+
+- Agents: consultant, Pshelly, PaulBlart, Commela, Contesta
+- The human answered every question (D7). The example was redesigned with a Privileged OU; run in the lab, no row failed.
+- Contesta: green and sound, 197/197; her example mutants E1-E20 are in KNOWLEDGE.md. Ready for `merge-release`.
+
 ## 2026-12-09 (second session)
 
 - Agents: consultant, Pshelly, PaulBlart, Commela, Lawra, Contesta

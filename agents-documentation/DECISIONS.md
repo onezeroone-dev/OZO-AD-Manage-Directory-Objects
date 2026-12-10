@@ -114,3 +114,16 @@ supersedes the old one, and note that in the old entry.
   emulator (the GPO cmdlets' own default) for everything.
 - **Why:** a rerun should retry, not report "already exists".
 - **Revisit if:** a site whose nearest DC is read-only reports GPO failures.
+
+## D7: The human's answers before 1.0.0 (2026-12-09, the human)
+
+- **Decision:** Windows PowerShell 5.1 only; moving the built-in accounts with
+  `ADDefaultObjectsOUs` stays documented, not prevented; changing the password
+  at first logon waits for 1.1.0 as an opt-in; the README credit wording is
+  right; the example is redesigned now, so that no delegate group can change
+  its own members or rights.
+- **The example (the consultant):** `OU=Privileged` (sub-OUs Groups and
+  Accounts) holds the delegate and local administrator groups and separate
+  `adm-*` accounts; everyday accounts are only in share groups; a Staging OU
+  for joining workstations; no IT AD Delegates or IT GPO Delegates group.
+  It pairs with the Delegations example, whose test suite holds a copy.

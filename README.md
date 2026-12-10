@@ -113,7 +113,17 @@ The script uses the sections in this table. Every section is optional, and the s
 |`ADDefaultObjectsOUs`|Optional `Users` and `Groups` (the distinguished names of OUs). See [Moving the default users and groups](#moving-the-default-users-and-groups).|
 
 ### The example file
-[ozo-ad-manage-directory-objects-EXAMPLE.json](ozo-ad-manage-directory-objects-EXAMPLE.json) shows every section. It's an example of the format, not a model for a production domain. Before you use it:
+[ozo-ad-manage-directory-objects-EXAMPLE.json](ozo-ad-manage-directory-objects-EXAMPLE.json) shows every section, for one IT department. It's an example of the format, not a model for a production domain.
+
+It matches the [example for OZO AD Manage Delegations](https://github.com/onezeroone-dev/OZO-AD-Manage-Delegations#the-example-file). Run this one first; that one then grants the delegate groups their rights.
+
+The example keeps the groups and accounts that hold rights apart from everyday ones:
+
+- **The `Privileged` OU is for administrators only.** Its `Groups` OU holds the delegate groups and the local administrator groups; its `Accounts` OU holds the administrators' accounts. Delegate nothing on these OUs, and link no GPO there that a delegate can edit.
+- **Administrators have two accounts:** an everyday one, which is only in a share group, and one whose name starts with `adm-`, which is only in the groups that hold rights.
+- **The `Staging` OU, under `Workstations`, is for newly joined computers.** Move each one to its permanent OU afterwards.
+
+Before you use it:
 
 - Change `contoso.com`, and the names, to your own.
 - Fill in every user's `Password`. They're empty on purpose; until you fill them in, each user fails with "The configuration entry has no Password".

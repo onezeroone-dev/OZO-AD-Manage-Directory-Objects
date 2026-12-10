@@ -15,6 +15,7 @@
 |2026-Dec-09|1.0.0|Changed: groups are added to their parent groups after every group is created, so a parent group can come later in the configuration.|
 |2026-Dec-09|1.0.0|Changed: the whole run uses one domain controller.|
 |2026-Dec-09|1.0.0|Changed: if the report can't be written, the results are logged instead.|
+|2026-Dec-09|1.0.0|Changed: the example configuration puts the delegate groups, the local administrator groups and separate `adm-*` accounts for administrators in a Privileged OU, on which nothing should be delegated. Everyday accounts are only in share groups. If you ran the earlier example, its groups and memberships stay as they are.|
 |2026-Dec-09|1.0.0|Changed: the copyright and license notices name the copyright holder and say GPL-2.0-only. The license is still the GNU General Public License, version 2.|
 |2026-Dec-09|1.0.0|Fixed: a computer entry no longer crashes the script.|
 |2026-Dec-09|1.0.0|Fixed: a user whose password is rejected no longer leaves a disabled account, which the next run skipped as one that already exists; the script removes the account, so the next run can try again.|

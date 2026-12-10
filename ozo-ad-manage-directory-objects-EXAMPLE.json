@@ -7,7 +7,7 @@
         {
             "ComputerName":"server",
             "Path":"OU=IT,OU=Servers,DC=contoso,DC=com"
-        } 
+        }
     ],
     "ADContacts":[
         {
@@ -24,21 +24,44 @@
     },
     "ADGroups":[
         {
-            "Name":"IT AD Delegates",
-            "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
+            "Name":"DFS Delegates",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
             "Scope":1,
-            "Groups":[
-                "IT GPO Delegates",
-                "IT Groups Delegates",
-                "IT People Delegates",
-                "IT Servers Delegates",
-                "IT Service Accounts Delegates",
-                "IT Workstations Delegates"
-            ]
+            "Groups":[]
+        },
+        {
+            "Name":"IT Groups Delegates",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
+            "Scope":1,
+            "Groups":[]
+        },
+        {
+            "Name":"IT People Delegates",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
+            "Scope":1,
+            "Groups":[]
+        },
+        {
+            "Name":"IT Servers Delegates",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
+            "Scope":1,
+            "Groups":[]
         },
         {
             "Name":"IT Servers Local Administrators",
-            "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
+            "Scope":1,
+            "Groups":[]
+        },
+        {
+            "Name":"IT Workstations Delegates",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
+            "Scope":1,
+            "Groups":[]
+        },
+        {
+            "Name":"IT Workstations Local Administrators",
+            "Path":"OU=Groups,OU=Privileged,DC=contoso,DC=com",
             "Scope":1,
             "Groups":[]
         },
@@ -46,53 +69,13 @@
             "Name":"IT Share Modify",
             "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
             "Scope":1,
-            "Groups":[]
+            "Groups":[
+                "IT Share Read"
+            ]
         },
         {
             "Name":"IT Share Read",
             "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT Workstations Local Administrators",
-            "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT GPO Delegates",
-            "Path":"OU=Domain Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT Groups Delegates",
-            "Path":"OU=Domain Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT People Delegates",
-            "Path":"OU=Domain Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT Servers Delegates",
-            "Path":"OU=Domain Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT Service Accounts Delegates",
-            "Path":"OU=Domain Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[]
-        },
-        {
-            "Name":"IT Workstations Delegates",
-            "Path":"OU=Domain Groups,DC=contoso,DC=com",
             "Scope":1,
             "Groups":[]
         }
@@ -169,6 +152,22 @@
         {
             "Name":"IT",
             "Path":"OU=Workstations,DC=contoso,DC=com"
+        },
+        {
+            "Name":"Staging",
+            "Path":"OU=Workstations,DC=contoso,DC=com"
+        },
+        {
+            "Name":"Privileged",
+            "Path":"DC=contoso,DC=com"
+        },
+        {
+            "Name":"Accounts",
+            "Path":"OU=Privileged,DC=contoso,DC=com"
+        },
+        {
+            "Name":"Groups",
+            "Path":"OU=Privileged,DC=contoso,DC=com"
         }
     ],
     "ADUserDefaults":{
@@ -185,8 +184,6 @@
             "Password":"",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[
-                "IT AD Delegates",
-                "IT Servers Local Administrators",
                 "IT Share Modify"
             ]
         },
@@ -200,10 +197,7 @@
             "Password":"",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[
-                "IT AD Delegates",
-                "IT Servers Local Administrators",
-                "IT Share Modify",
-                "IT Workstations Local Administrators"
+                "IT Share Modify"
             ]
         },
         {
@@ -216,7 +210,40 @@
             "Password":"",
             "Path":"OU=IT,OU=People,DC=contoso,DC=com",
             "Groups":[
-                "IT Share Modify",
+                "IT Share Modify"
+            ]
+        },
+        {
+            "Surname":"Martinez (Admin)",
+            "GivenName":"Mae",
+            "SamAccountName":"adm-mmartinez",
+            "Password":"",
+            "Path":"OU=Accounts,OU=Privileged,DC=contoso,DC=com",
+            "Groups":[
+                "IT Groups Delegates"
+            ]
+        },
+        {
+            "Surname":"Hardy (Admin)",
+            "GivenName":"Phillip",
+            "SamAccountName":"adm-phardy",
+            "Password":"",
+            "Path":"OU=Accounts,OU=Privileged,DC=contoso,DC=com",
+            "Groups":[
+                "DFS Delegates",
+                "IT Servers Delegates",
+                "IT Servers Local Administrators"
+            ]
+        },
+        {
+            "Surname":"Richards (Admin)",
+            "GivenName":"Daryl",
+            "SamAccountName":"adm-drichards",
+            "Password":"",
+            "Path":"OU=Accounts,OU=Privileged,DC=contoso,DC=com",
+            "Groups":[
+                "IT People Delegates",
+                "IT Workstations Delegates",
                 "IT Workstations Local Administrators"
             ]
         },

@@ -148,11 +148,51 @@ Describe "Process" {
             # Nothing is skipped, so the example has no duplicate
             @($Run.Output | Where-Object { $_.Success -eq $false -or $_.Messages.Count -gt 0 }) | Should -BeNullOrEmpty
             ($Run.Changes | Where-Object { $_.Command -eq "New-ADObject" }).Target | Should -Be "Avery Example"
-            @($Run.Changes | Where-Object { $_.Target -like "*<IT AD Delegates" }).Count | Should -Be 6
+            @($Run.Changes | Where-Object { $_.Target -eq "IT Share Read<IT Share Modify" }).Count | Should -Be 1
             $Users = @($Run.Changes | Where-Object { $_.Command -eq "New-ADUser" })
             # Only the service account's password never expires
             @($Users | Where-Object { $_.Parameters["PasswordNeverExpires"] -eq $true } | ForEach-Object { $_.Target }) | Should -Be @("svc-backup")
             @($Users | Where-Object { $_.Parameters.ContainsKey("PasswordNeverExpires") }).Count | Should -Be $Users.Count
+        }
+        It "keeps every group that holds rights, and every account in one, in the example's Privileged OU" {
+            $Example = Get-Content -LiteralPath $script:ExamplePath -Raw | ConvertFrom-Json
+            $Privileged = "OU=Privileged,DC=contoso,DC=com"
+            $RightsGroups = @($Example.ADGroups | Where-Object { $_.Name -match " (Delegates|Local Administrators)$" })
+            $RightsGroups.Count | Should -Be 7
+            @($RightsGroups.Path | Sort-Object -Unique) | Should -Be @("OU=Groups," + $Privileged)
+            # Nothing is a member of a group that holds rights except an account in Privileged, and those belong to nothing else
+            ForEach ($Group in $Example.ADGroups) { ForEach ($Parent in $Group.Groups) { $RightsGroups.Name | Should -Not -Contain $Parent } }
+            ForEach ($Group in $RightsGroups) { @($Group.Groups).Count | Should -Be 0 }
+            $Admins = @($Example.ADUsers | Where-Object { $_.Path -eq ("OU=Accounts," + $Privileged) })
+            $Admins.Count | Should -BeGreaterThan 1
+            ForEach ($Admin in $Admins) {
+                $Admin.SamAccountName | Should -Match "^adm-"
+                # The same person has an everyday account
+                $Example.ADUsers.SamAccountName | Should -Contain ($Admin.SamAccountName -replace "^adm-", "")
+                @($Admin.Groups).Count | Should -BeGreaterThan 0
+                ForEach ($Group in $Admin.Groups) { $RightsGroups.Name | Should -Contain $Group }
+            }
+            ForEach ($User in @($Example.ADUsers | Where-Object { $_.Path -ne ("OU=Accounts," + $Privileged) -and $null -ne $_.PSObject.Properties["Groups"] })) {
+                ForEach ($Group in $User.Groups) { $RightsGroups.Name | Should -Not -Contain $Group }
+            }
+            # No GPO is linked there, or on the domain, which it would inherit, because whoever edits it could take over the accounts
+            @($Example.ADGroupPolicyObjects.Links | Where-Object { $_ -like ("*" + $Privileged) -or $_ -eq "DC=contoso,DC=com" }).Count | Should -Be 0
+            # The domain's default objects don't go there
+            ForEach ($Path in @($Example.ADDefaultObjectsOUs.Groups, $Example.ADDefaultObjectsOUs.Users)) { $Path | Should -Not -BeLike ("*" + $Privileged) }
+        }
+        It "makes every OU that the example uses" {
+            $Example = Get-Content -LiteralPath $script:ExamplePath -Raw | ConvertFrom-Json
+            $Places = @("DC=contoso,DC=com")
+            ForEach ($OU in $Example.ADOrganizationalUnits) {
+                # The parent comes first
+                $Places | Should -Contain $OU.Path
+                $Places += ("OU=" + $OU.Name + "," + $OU.Path)
+            }
+            $Used = @($Example.ADComputers.Path) + @($Example.ADContacts.Path) + @($Example.ADGroups.Path) + @($Example.ADUsers.Path) + @($Example.ADGroupPolicyObjects.Links) + @($Example.ADDefaultObjectsOUs.Groups, $Example.ADDefaultObjectsOUs.Users)
+            $Used.Count | Should -BeGreaterThan 20
+            ForEach ($Path in $Used) { $Places | Should -Contain $Path }
+            # The example for OZO AD Manage Delegations uses this one
+            $Places | Should -Contain "OU=Staging,OU=Workstations,DC=contoso,DC=com"
         }
         It "shows both forms of PasswordNeverExpires and the fictional contact in the example" {
             $Example = Get-Content -LiteralPath $script:ExamplePath -Raw | ConvertFrom-Json

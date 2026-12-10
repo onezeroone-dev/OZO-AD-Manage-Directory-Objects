@@ -130,3 +130,18 @@ OutDir), G19 (wording). Equivalent: B6, D6, D12, E8, G16.
 
 `-Confirm` on a script run with `-File` also makes module functions prompt; in
 a new runspace it doesn't. **Verified** (Pshelly); the cause is Inferred.
+
+## Contesta's rerun (2026-12-09, third session): green and sound, 197/197
+
+Mutants of the example JSON, all killed: E1 a delegate group moved to
+OU=IT,OU=Groups; E2 phardy in a local administrators group; E3 a share group
+nested in a delegate group; E4 adm-phardy moved to People; E5 adm-phardy in a
+share group; E6 phardy removed; E7 GPO linked to Privileged's Accounts; E8 to
+the domain root; E9 adm-phardy renamed; E10 adm-phardy without groups;
+E11-E13 the Privileged, Accounts or Staging OU removed; E14 phardy moved to
+Privileged's Groups with rights; E15 phardy in Domain Admins; E16 and X3
+svc-backup in a delegate group; E17 DFS Delegates removed; E18 and X2 default
+objects into Privileged; E19 share nesting removed; E20 DFS Delegates nested
+in a share group; X1 Privileged's Groups OU removed. Survived, low: X4-X8
+(an ordinary user, service account, computer, share group or contact, without
+rights, moved into Privileged).
