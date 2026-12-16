@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-16 (README: module logging verified)
+
+- Agents: Commela
+- After PaulBlart's 4103 lab check (`agents-documentation/reviews/paulblart-4103-lab-2026-12-16.md`), the README's module-logging sentence names events 4103 and 800, and the operator advice says to write the configuration file in an editor, not with `ConvertTo-Json` or `Set-Content`. Documentation only.
+
 ## 2026-12-16 AD lab run, consolidation Phase 3 (Linny)
 
 - Script 1.0.1 at `966e9e8`, run on the AD lab **DC** (WinPS 5.1.26100.1591) with ImportExcel 7.8.10, OZOLogger 1.2.1 and the dev OZO 1.10.0 (`4a3d60d`) and OZOStrings 1.5.0 (`2159252`). Everything inside a temporary test OU (plus GPO `=Linny P3 GPO`), deleted afterwards. **All checks pass.**

@@ -50,7 +50,10 @@ icacls "C:\Build" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(
 
 The two numbers are the security identifiers of the local Administrators group and the SYSTEM account, which are the same in every language of Windows. Afterwards, open the folder from an Administrator session.
 
-The script never writes a password to its log, messages or report, and it reads the file in a way that PowerShell's module logging doesn't record. There's one exception outside its control: after an "Invalid JSON" error, Windows PowerShell keeps the file's text, passwords included, in its `$Error` variable. Close that PowerShell window before you share anything from it.
+The script never writes a password to its log, messages or report, and it reads the file in a way that PowerShell's module logging (events 4103 and 800) doesn't record. Two things are outside its control:
+
+- Write the configuration file in a text editor, not with `ConvertTo-Json` or `Set-Content` in PowerShell. When module logging is on, it records the values passed to those commands, passwords included.
+- After an "Invalid JSON" error, Windows PowerShell keeps the file's text, passwords included, in its `$Error` variable. Close that PowerShell window before you share anything from it.
 
 ## Syntax
 ```powershell
