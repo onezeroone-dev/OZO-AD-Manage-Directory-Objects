@@ -2,6 +2,14 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-16 AD lab run, consolidation Phase 3 (Linny)
+
+- Script 1.0.1 at `966e9e8`, run on the AD lab **DC** (WinPS 5.1.26100.1591) with ImportExcel 7.8.10, OZOLogger 1.2.1 and the dev OZO 1.10.0 (`4a3d60d`) and OZOStrings 1.5.0 (`2159252`). Everything inside a temporary test OU (plus GPO `=Linny P3 GPO`), deleted afterwards. **All checks pass.**
+- `-WhatIf`: exit 0, 19 "What if" lines, nothing created, no report. Run A (OUs `Sub` and `+Plus OU`, a computer, six contacts, three groups, the GPO linked to `Sub`, two users): exit 0, all created; `PasswordNeverExpires` and group membership as configured. Run B (the same plus a user with a 3-character password): exit 1; existing objects "already exists; skipping"; the rejected user removed ("the incomplete account was removed"). Missing configuration file: exit 1.
+- **Decision 6 guard confirmed** (read with `[OfficeOpenXml.ExcelPackage]`): contacts `=1+1 Contact`, `@At`, `+SUM(1,2)`, `-2+3 Contact`, `https://example.invalid/x`; groups `@P3 DO Group`, `-P3 DO Group`; GPO `=Linny P3 GPO`; user `=Linny User` are String cells with the literal text, empty `.Formula`, no `.Hyperlink`. Ordinary names, `OU=\+Plus OU,...` DNs and Success Booleans unchanged.
+- **Passwords:** none of the three (two accepted, one rejected) appeared in the console or `-PassThru` output, either report, or the One Zero One, PowerShell Operational, Windows PowerShell, Application, System or Security logs. The rejected one's 4100 event holds only AD's message. There was **no module logging policy**, so this doesn't cover 4103: PaulBlart's check is still due.
+- Seen: OUs the script creates are protected from accidental deletion (the cmdlet's default), so cleaning up a test OU needs them unprotected first.
+
 ## 2026-12-16 Commela's follow-up: Get-OZOQualifyingModule null check (tests only)
 
 - Agents: Pshelly (briefed by the consultant).
