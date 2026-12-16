@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-16 Commela's follow-up: Get-OZOQualifyingModule null check (tests only)
+
+- Agents: Pshelly (briefed by the consultant).
+- `Get-OZOQualifyingModule` throws if `#Requires` gives no minimum version for OZO or OZOStrings; before, `[Version] -ge $null` was always true, so every copy would have qualified.
+- Tests: 262 passed with ImportExcel 7.8.10, 240 passed and 22 skipped without, on 7.6.11 and 5.1. PSScriptAnalyzer clean.
+
 ## 2026-12-16 Contesta's 1.0.1 gaps closed (tests only)
 
 - Agents: Pshelly (briefed by the consultant). Gap (1) of the audit below was already handled by `Get-OZOChildModulePath`.

@@ -124,6 +124,8 @@ Function Get-OZOQualifyingModule ([Parameter(Mandatory = $true)][String]$ModuleP
         If ($Except -contains $Folder) { Continue }
         ForEach ($Name in @("OZO", "OZOStrings")) {
             $Minimum = Get-OZORequiredVersion -Name $Name
+            # Determine if a minimum version was read from #Requires; without one, a version compared with $null is always greater, so every copy would wrongly qualify
+            If ($null -eq $Minimum) { throw ("The script's #Requires statement gives no minimum version for " + $Name + ", so the check for qualifying copies can't run.") }
             ForEach ($Manifest in @(Get-ChildItem -LiteralPath (Join-Path -Path $Folder -ChildPath $Name) -Filter ($Name + ".psd1") -Recurse -Depth 1 -ErrorAction SilentlyContinue)) {
                 $Version = [Version](Import-PowerShellDataFile -LiteralPath $Manifest.FullName).ModuleVersion
                 If ($Version -ge $Minimum) { $Manifest.FullName + " (" + $Version + ")" }
