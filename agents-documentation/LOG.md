@@ -2,6 +2,14 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-16 Contesta's 1.0.1 gaps closed (tests only)
+
+- Agents: Pshelly (briefed by the consultant). Gap (1) of the audit below was already handled by `Get-OZOChildModulePath`.
+- `ConvertTo-OZOTestCell` has direct control tests (10 cases: formula, URL with and without `-NoHyperLinkConversion *`, `-5`, tab+5, `+1+1`, `@SUM(A1)`, `abc`, StringBuilder, Boolean) and a differential test against the real `Export-Excel` when ImportExcel is available. Her surviving mutants now die without ImportExcel: F1 (formula rule removed), F2 (number rule removed, two tests) and F3 (hyperlink rule removed).
+- The `-NoGuard` control asserts unguarded `-5`, tab+5 and CR+5 as `[Double]`; a comment says the `+1+1` and `@SUM(A1)` rows can't fail against ImportExcel 7.8.10.
+- Skip warnings expand `<Key>` from the test's data (`Tests/Support/OZOTestRunner.ps1`, as in OZO-AD-Manage-Delegations), with 8 tests in `Script.Tests.ps1`.
+- Tests: 262 passed with ImportExcel 7.8.10, 240 passed and 22 skipped without, on 7.6.11 and 5.1.26100. PSScriptAnalyzer clean.
+
 ## 2026-12-16 Contesta's audit of 1.0.1 (commit 3c9a5ce)
 
 - Agents: Contesta (briefed by the consultant). Verdict: **green and sound, with three gaps open** (for Pshelly). Runs: 222 passed, 9 skipped (ImportExcel not installed) on 7.6.11 and 5.1.26100, Pester 6.2.0; 231 passed with ImportExcel 7.8.10 first on PSModulePath, on both; exit 0 each.

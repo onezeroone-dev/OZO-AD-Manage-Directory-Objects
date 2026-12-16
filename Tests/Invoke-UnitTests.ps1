@@ -26,6 +26,8 @@ If ((New-Object -TypeName Security.Principal.WindowsPrincipal -ArgumentList ([Se
     Write-Error -Message "Run the unit tests in a session that isn't elevated. They use fake modules and never need Administrator rights." -ErrorAction Continue
     exit 1
 }
+# Load the helper that names a test with its templates expanded
+. (Join-Path -Path $PSScriptRoot -ChildPath "Support\OZOTestRunner.ps1")
 # Import Pester 5.5 or later; Windows PowerShell 5.1 ships with Pester 3.4
 Import-Module -Name Pester -MinimumVersion 5.5.0 -ErrorAction Stop
 # Configure Pester to run the unit tests
@@ -44,8 +46,8 @@ ForEach ($Test in @($Result.Skipped | Where-Object { $null -ne $_ })) {
         # No reason; say so
         $Reason = "no reason given"
     }
-    # Warn, naming the test and the reason
-    Write-Warning -Message ("Skipped: " + $Test.ExpandedPath + " (" + $Reason + ")")
+    # Warn, naming the test, with its templates expanded, because Pester leaves them in the name of a test that BeforeEach skips, and the reason
+    Write-Warning -Message ("Skipped: " + (Get-OZOTestDisplayName -Test $Test) + " (" + $Reason + ")")
 }
 # Report the PowerShell and Pester versions in the verbose stream
 Write-Verbose -Message ("PowerShell " + $PSVersionTable.PSVersion + ", Pester " + (Get-Module -Name Pester).Version)

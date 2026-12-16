@@ -1,7 +1,8 @@
 # Writes cells through the real ConvertTo-OZOExcelLiteral (from the development copy of OZOStrings) and the real Export-Excel, then reads the
 # workbook back, to pin how ImportExcel writes a StringBuilder (PaulBlart asked for this test, function consolidation, 2026-12). The other
-# tests use a fake Export-Excel that copies ImportExcel 7.8.10's rules; this one checks those rules against the installed ImportExcel. It
-# is skipped when ImportExcel isn't installed. It uses no fake modules and reaches no domain; the workbook is written under the TestDrive.
+# tests use a fake Export-Excel that copies ImportExcel 7.8.10's rules; this file checks those rules against the installed ImportExcel, and
+# calls the fake's ConvertTo-OZOTestCell directly. The tests that need ImportExcel are skipped when it isn't installed. The file uses no fake
+# modules and reaches no domain; the workbooks are written under the TestDrive.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'Pester shares variables between BeforeAll and It.')]
 Param ()
 
@@ -61,6 +62,16 @@ Describe "The real Export-Excel, with ConvertTo-OZOExcelLiteral (CWE-1236)" {
         # The workbook's XML reads a carriage return back as a line feed, so compare with that; the cell is still text
         $Cells["Messages"].Value | Should -BeExactly ($Text -replace "`r", "`n")
     }
+    # The +1+1 and @SUM(A1) rows can't fail against ImportExcel 7.8.10: it writes both as plain text even without the guard (see the next test)
+    It "writes <Label> as the number <Number> without the guards, so its row in the test above can fail" -ForEach @(
+        @{ Label = "-5"; Text = "-5"; Number = -5 }
+        @{ Label = "tab+5"; Text = "`t5"; Number = 5 }
+        @{ Label = "CR+5"; Text = "`r5"; Number = 5 }
+    ) {
+        $Cells = Export-OZOTestWorkbook -Values @{ Messages = $Text } -NoGuard
+        $Cells["Messages"].Value | Should -BeOfType [Double]
+        $Cells["Messages"].Value | Should -Be $Number
+    }
     It "writes a formula and a hyperlink without the guards, so the test above can fail" {
         $Cells = Export-OZOTestWorkbook -Values @{ Messages = "=1+1"; Web = "https://example.invalid/" } -NoGuard
         $Cells["Messages"].Formula | Should -Not -BeNullOrEmpty
@@ -71,5 +82,64 @@ Describe "The real Export-Excel, with ConvertTo-OZOExcelLiteral (CWE-1236)" {
         $Cells["Success"].Value | Should -BeOfType [Boolean]
         $Cells["Success"].Value | Should -Be $true
         $Cells["Messages"].Value | Should -BeExactly "Granted"
+    }
+}
+
+Describe "The fake Export-Excel's cell rules (ConvertTo-OZOTestCell in OZOTestFakes.psm1)" {
+    BeforeAll {
+        # Define ConvertTo-OZOTestCell here, taken unchanged from OZOTestFakes.psm1, which is meant to load only in the tests' child processes
+        $Path = Join-Path -Path $PSScriptRoot -ChildPath "..\Support\OZOTestFakes.psm1"
+        $Found = @([System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null).FindAll({ Param ($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "ConvertTo-OZOTestCell" }, $false))
+        $Found.Count | Should -Be 1
+        . ([ScriptBlock]::Create($Found[0].Extent.Text))
+        # Get-OZOFakeCellKind function; describes what the fake returned, as Kind (Formula, Hyperlink or the value's type) and Value
+        Function Get-OZOFakeCellKind ($Cell) {
+            If ($null -ne $Cell -and $null -ne $Cell.PSObject.Properties["Formula"]) { return [PSCustomObject]@{ Kind = "Formula"; Value = [String]$Cell.Formula } }
+            If ($null -ne $Cell -and $null -ne $Cell.PSObject.Properties["Hyperlink"]) { return [PSCustomObject]@{ Kind = "Hyperlink"; Value = [String]$Cell.Hyperlink } }
+            return [PSCustomObject]@{ Kind = $Cell.GetType().Name; Value = $Cell }
+        }
+        # Get-OZORealCellKind function; writes the value unguarded through the real Export-Excel, with NoHyperLinkConversion if given, and describes the cell as Get-OZOFakeCellKind does
+        Function Get-OZORealCellKind ($Value, [String[]]$NoHyperLinkConversion) {
+            $Path = Join-Path -Path $TestDrive -ChildPath ([Guid]::NewGuid().ToString("N") + ".xlsx")
+            $Parameters = @{ Path = $Path; WorksheetName = "Report" }
+            If (@($NoHyperLinkConversion).Count -gt 0) { $Parameters["NoHyperLinkConversion"] = $NoHyperLinkConversion }
+            [PSCustomObject]@{ Cell = $Value } | Export-Excel @Parameters -ErrorAction Stop
+            $Package = Open-ExcelPackage -Path $Path
+            Try {
+                $Cell = $Package.Workbook.Worksheets["Report"].Cells[2, 1]
+                If ([String]::IsNullOrEmpty($Cell.Formula) -eq $false) { return [PSCustomObject]@{ Kind = "Formula"; Value = [String]$Cell.Formula } }
+                If ($null -ne $Cell.Hyperlink) { return [PSCustomObject]@{ Kind = "Hyperlink"; Value = [String]$Cell.Hyperlink } }
+                return [PSCustomObject]@{ Kind = $Cell.Value.GetType().Name; Value = $Cell.Value }
+            } Finally {
+                Close-ExcelPackage -ExcelPackage $Package -NoSave
+            }
+        }
+    }
+    BeforeDiscovery {
+        # The cases: the value, NoHyperLinkConversion, and what ImportExcel 7.8.10 writes
+        $script:FakeCellCases = @(
+            @{ Label = "=1+1"; Value = "=1+1"; NoHyperLinkConversion = @(); Kind = "Formula"; Expected = "1+1" }
+            @{ Label = "a URL"; Value = "https://example.invalid/"; NoHyperLinkConversion = @(); Kind = "Hyperlink"; Expected = "https://example.invalid/" }
+            @{ Label = "a URL with -NoHyperLinkConversion *"; Value = "https://example.invalid/"; NoHyperLinkConversion = @("*"); Kind = "String"; Expected = "https://example.invalid/" }
+            @{ Label = "-5"; Value = "-5"; NoHyperLinkConversion = @(); Kind = "Double"; Expected = -5 }
+            @{ Label = "tab+5"; Value = "`t5"; NoHyperLinkConversion = @(); Kind = "Double"; Expected = 5 }
+            @{ Label = "+1+1"; Value = "+1+1"; NoHyperLinkConversion = @(); Kind = "String"; Expected = "+1+1" }
+            @{ Label = "@SUM(A1)"; Value = "@SUM(A1)"; NoHyperLinkConversion = @(); Kind = "String"; Expected = "@SUM(A1)" }
+            @{ Label = "abc"; Value = "abc"; NoHyperLinkConversion = @(); Kind = "String"; Expected = "abc" }
+            @{ Label = "a StringBuilder holding =1+1"; Value = [System.Text.StringBuilder]::new("=1+1"); NoHyperLinkConversion = @(); Kind = "String"; Expected = "=1+1" }
+            @{ Label = "the Boolean True"; Value = $true; NoHyperLinkConversion = @(); Kind = "Boolean"; Expected = $true }
+        )
+    }
+    It "turns <Label> into a <Kind> cell" -ForEach $script:FakeCellCases {
+        $Cell = Get-OZOFakeCellKind (ConvertTo-OZOTestCell -Value $Value -NoHyperLinkConversion $NoHyperLinkConversion)
+        $Cell.Kind | Should -BeExactly $Kind
+        $Cell.Value | Should -Be $Expected
+    }
+    It "turns <Label> into the same cell as the real Export-Excel" -ForEach $script:FakeCellCases {
+        If ($script:ImportExcel.Count -eq 0) { Set-ItResult -Skipped -Because "ImportExcel isn't installed" }
+        $Real = Get-OZORealCellKind -Value $Value -NoHyperLinkConversion $NoHyperLinkConversion
+        $Fake = Get-OZOFakeCellKind (ConvertTo-OZOTestCell -Value $Value -NoHyperLinkConversion $NoHyperLinkConversion)
+        $Fake.Kind | Should -BeExactly $Real.Kind
+        $Fake.Value | Should -Be $Real.Value
     }
 }
