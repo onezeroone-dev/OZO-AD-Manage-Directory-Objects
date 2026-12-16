@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-16 Contesta's audit of 1.0.1 (commit 3c9a5ce)
+
+- Agents: Contesta (briefed by the consultant). Verdict: **green and sound, with three gaps open** (for Pshelly). Runs: 222 passed, 9 skipped (ImportExcel not installed) on 7.6.11 and 5.1.26100, Pester 6.2.0; 231 passed with ImportExcel 7.8.10 first on PSModulePath, on both; exit 0 each.
+- The `GetValue` pin is real: P1 (`GetValue` returns `Get-OZOPropertyValue -InputObject $Entry -Name $Key`, fakes updated so it runs) killed on 7 and 5.1 by the AST pin and the two password trace tests; P2 (P1 with the AST pin removed) still killed by the trace tests alone. 5.1 child module path includes Program Files (checked; R1 `#Requires` OZO 1.9.1 and R2 OZOStrings dropped are killed on 7 by the child tests and the `#Requires` pin, on 5.1 by the pin only, where the child tests rightly skip).
+- Other mutants: S1 (name cell unguarded) killed by 7 tests; F4 (fake parses a StringBuilder's text) killed. Survived: F1, F2, F3 (fake `ConvertTo-OZOTestCell` loses its formula, number or hyperlink rule): nothing checks the fake against ImportExcel. S2 (Messages cell unguarded) killed only by the static count pin; equivalent today, since every message starts with fixed text.
+- Gaps: (1) no control test of `ConvertTo-OZOTestCell` (Tests/Support/OZOTestFakes.psm1:236); (2) no real-ImportExcel test that unguarded `-5`, tab+5, CR+5 become `[Double]` (Tests/Unit/ImportExcel.Tests.ps1:64); (3) runner skip warnings show `<Text>` unexpanded (Tests/Invoke-UnitTests.ps1:48; Pester 6.2.0 leaves `ExpandedPath` and `ExpandedName` unexpanded for skipped tests, so the seven skips read the same).
+
 ## 2026-12-16 Function consolidation, Phase 2 (1.0.1)
 
 - Agents: Pshelly (briefed by the consultant)
