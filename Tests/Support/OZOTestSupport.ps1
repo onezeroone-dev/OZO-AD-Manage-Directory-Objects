@@ -63,7 +63,7 @@ Function Initialize-OZOTest {
     }
 }
 
-# Get-OZODevModulePath function; returns the manifest of a module's development copy, and throws unless it exists and is at least the version that the script's #Requires names. It looks in OZO_DEV_MODULE_ROOT, or else beside this repository, so the tests never fall back to a copy from the PowerShell Gallery
+# Get-OZODevModulePath function; returns the manifest of a module's development copy from OZO_DEV_MODULE_ROOT, or else from beside this repository, so the tests never fall back to a copy from the PowerShell Gallery; throws unless it exists and is at least the version that the script's #Requires names
 Function Get-OZODevModulePath ([Parameter(Mandatory = $true)][String]$Name) {
     $Root = $env:OZO_DEV_MODULE_ROOT
     If ([String]::IsNullOrEmpty($Root)) { $Root = [System.IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath "..\..\..")) }
@@ -75,7 +75,7 @@ Function Get-OZODevModulePath ([Parameter(Mandatory = $true)][String]$Name) {
     return $Manifest
 }
 
-# Get-OZORequiredVersion function; returns the minimum version of a module that the script's #Requires names, or $null
+# Get-OZORequiredVersion function; returns the minimum version of a module that the script's #Requires names, or $null when it names none
 Function Get-OZORequiredVersion ([Parameter(Mandatory = $true)][String]$Name) {
     $Path = (Resolve-Path -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath "..\..\ozo-ad-manage-directory-objects.ps1")).ProviderPath
     $Required = @([System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null).ScriptRequirements.RequiredModules | Where-Object { $_.Name -eq $Name })

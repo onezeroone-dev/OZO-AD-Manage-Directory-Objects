@@ -46,7 +46,7 @@ ForEach ($Test in @($Result.Skipped | Where-Object { $null -ne $_ })) {
         # No reason; say so
         $Reason = "no reason given"
     }
-    # Warn, naming the test, with its templates expanded, because Pester leaves them in the name of a test that BeforeEach skips, and the reason
+    # Warn, naming the test and the reason; expand the test's templates, which Pester leaves in the name of a test that BeforeEach skips
     Write-Warning -Message ("Skipped: " + (Get-OZOTestDisplayName -Test $Test) + " (" + $Reason + ")")
 }
 # Report the PowerShell and Pester versions in the verbose stream

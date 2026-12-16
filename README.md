@@ -15,7 +15,7 @@ For each entry in the configuration, the script records whether it succeeded in 
 - The _ImportExcel_ (7.8.10 or later), _OZO_ (1.10.0 or later), _OZOLogger_ (1.2.1 or later) and _OZOStrings_ (1.5.0 or later) modules.
 
 ## Installation
-This script and the last three modules are published to the [PowerShell Gallery](https://learn.microsoft.com/powershell/gallery/overview). In an Administrator PowerShell session, run:
+This script and the last four modules are published to the [PowerShell Gallery](https://learn.microsoft.com/powershell/gallery/overview). In an Administrator PowerShell session, run:
 
 ```powershell
 Install-Module -Name ImportExcel, OZO, OZOLogger, OZOStrings
@@ -156,7 +156,7 @@ Passwords that never expire suit labs and service accounts, not people's account
 ### Excel report
 The script writes an Excel (.xlsx) report to `OutDir`, with one worksheet for each kind of object. Each row shows an object's name, whether it succeeded, and any messages. If the report can't be written, the result of every entry is logged instead.
 
-Excel treats text that starts with an equals sign (`=`), a plus sign (`+`), a minus sign (`-`), an at sign (`@`), a tab or a carriage return as a formula or a number, so the script writes such text as plain text: the cell shows exactly the original text.
+Excel and ImportExcel can turn text that starts with an equals sign (`=`), a plus sign (`+`), a minus sign (`-`), an at sign (`@`), a tab or a carriage return into a formula or a number, so the script writes such text as plain text: the cell shows exactly the original text. Text that looks like a web address isn't turned into a link.
 
 ### Result objects
 With `-PassThru`, the script also writes one `OZOADObjectResult` object to the pipeline for each entry, with the properties `ObjectType`, `Name`, `Success` and `Messages`.
@@ -181,7 +181,7 @@ In an interactive session, they're also written to the console.
 - An object that already exists isn't compared with the configuration or updated, and neither its groups nor its links are added.
 
 ## Running the tests
-The unit tests need [Pester](https://pester.dev) 5.5 or later, but no domain and none of the modules above. Run them from a session that isn't elevated, in both editions of PowerShell:
+The unit tests need [Pester](https://pester.dev) 5.5 or later, but no domain and none of the modules above. The functions the script takes from the _OZO_ and _OZOStrings_ modules are read from their development copies, which must be cloned beside this repository (or in the folder named by the `OZO_DEV_MODULE_ROOT` environment variable); the tests never use copies installed from the PowerShell Gallery. One test file checks the real _ImportExcel_ module when it is installed, and is skipped when it isn't. Run them from a session that isn't elevated, in both editions of PowerShell:
 
 ```powershell
 pwsh -NoProfile -File .\Tests\Invoke-UnitTests.ps1

@@ -1,8 +1,11 @@
-# Writes cells through the real ConvertTo-OZOExcelLiteral (from the development copy of OZOStrings) and the real Export-Excel, then reads the
-# workbook back, to pin how ImportExcel writes a StringBuilder (PaulBlart asked for this test, function consolidation, 2026-12). The other
-# tests use a fake Export-Excel that copies ImportExcel 7.8.10's rules; this file checks those rules against the installed ImportExcel, and
-# calls the fake's ConvertTo-OZOTestCell directly. The tests that need ImportExcel are skipped when it isn't installed. The file uses no fake
-# modules and reaches no domain; the workbooks are written under the TestDrive.
+<#
+    .SYNOPSIS
+    Checks ConvertTo-OZOExcelLiteral, and the fake Export-Excel's cell rules, against the real ImportExcel module.
+    .DESCRIPTION
+    Writes cells through the real ConvertTo-OZOExcelLiteral, from the development copy of OZOStrings, and the real Export-Excel, then reads the workbook back, to pin how ImportExcel writes a StringBuilder. The other tests use a fake Export-Excel that copies the rules of ImportExcel 7.8.10; this file checks those rules against the installed ImportExcel by calling the fake's ConvertTo-OZOTestCell directly. The tests that need ImportExcel are skipped when it isn't installed. The file uses no fake modules and reaches no domain; the workbooks are written under the TestDrive.
+    .NOTES
+    PaulBlart asked for this test during the function consolidation in December 2026.
+#>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'Pester shares variables between BeforeAll and It.')]
 Param ()
 
@@ -62,7 +65,7 @@ Describe "The real Export-Excel, with ConvertTo-OZOExcelLiteral (CWE-1236)" {
         # The workbook's XML reads a carriage return back as a line feed, so compare with that; the cell is still text
         $Cells["Messages"].Value | Should -BeExactly ($Text -replace "`r", "`n")
     }
-    # The +1+1 and @SUM(A1) rows can't fail against ImportExcel 7.8.10: it writes both as plain text even without the guard (see the next test)
+    # ImportExcel 7.8.10 writes +1+1 and @SUM(A1) as plain text even without the guard, so their rows above can't fail (the last Describe pins this); the next two tests show that the other rows can
     It "writes <Label> as the number <Number> without the guards, so its row in the test above can fail" -ForEach @(
         @{ Label = "-5"; Text = "-5"; Number = -5 }
         @{ Label = "tab+5"; Text = "`t5"; Number = 5 }
