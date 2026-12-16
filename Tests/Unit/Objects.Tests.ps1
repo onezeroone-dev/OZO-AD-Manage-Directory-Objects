@@ -184,6 +184,46 @@ Describe "Objects" {
         }
     }
 
+    Context "Multi-valued entries" {
+        # [1.0.1] Each value in a JSON list is its own value. Pinned because OZO's Get-OZOPropertyValue writes an array whole: called as @(Get-OZOPropertyValue ...) in GetList, it turned ["x","y"] into the one value "x y" (@((Get-OZOPropertyValue ...)) unrolls it)
+        It "treats Groups <Json> in a user entry as <Label>" -ForEach @(
+            @{ Json = '["G1","G2"]'; Label = "two groups"; Expected = @("G1<mmartinez", "G2<mmartinez") }
+            @{ Json = '["G1"]'; Label = "one group"; Expected = @("G1<mmartinez") }
+            @{ Json = '"G1"'; Label = "one group"; Expected = @("G1<mmartinez") }
+            @{ Json = '["G1", "", " ", null]'; Label = "one group, leaving out the empty values"; Expected = @("G1<mmartinez") }
+            @{ Json = '[]'; Label = "no groups"; Expected = @() }
+            @{ Json = 'null'; Label = "no groups"; Expected = @() }
+        ) {
+            $null = $global:OZOTestState.Existing.Add("group:G1")
+            $null = $global:OZOTestState.Existing.Add("group:G2")
+            $Run = Invoke-OZOScript ('{"ADUsers":[{"SamAccountName":"mmartinez","GivenName":"Mae","Surname":"Martinez","Password":"S3cret-Canary!","Path":"OU=People,DC=contoso,DC=com","Groups":' + $Json + '}]}')
+            $Run.Crash | Should -BeNullOrEmpty
+            $Run.ExitCode | Should -Be 0
+            @($Run.Changes | Where-Object { $_.Command -eq "Add-ADGroupMember" } | ForEach-Object { $_.Target }) | Should -Be $Expected
+        }
+        It "treats a group's parent Groups [""P1"",""P2""] as two parents" {
+            $Run = Invoke-OZOScript '{"ADGroups":[{"Name":"Child","Path":"DC=x","Scope":1,"Groups":["P1","P2"]},{"Name":"P1","Path":"DC=x","Scope":1},{"Name":"P2","Path":"DC=x","Scope":1}]}'
+            $Run.ExitCode | Should -Be 0
+            @($Run.Changes | Where-Object { $_.Command -eq "Add-ADGroupMember" } | ForEach-Object { $_.Target }) | Should -Be @("P1<Child", "P2<Child")
+        }
+        It "treats a GPO's Links [""OU=A,DC=x"",""OU=B,DC=x""] as two links" {
+            $Run = Invoke-OZOScript '{"ADGroupPolicyObjects":[{"Name":"P","Links":["OU=A,DC=x","OU=B,DC=x"]}]}'
+            $Run.ExitCode | Should -Be 0
+            @($Run.Changes | Where-Object { $_.Command -eq "New-GPLink" } | ForEach-Object { $_.Target }) | Should -Be @("P>OU=A,DC=x", "P>OU=B,DC=x")
+        }
+        It "reads a section with one entry, given as an object rather than a list, as one entry" {
+            $Run = Invoke-OZOScript '{"ADGroups":{"Name":"Solo","Path":"DC=x","Scope":1}}'
+            $Run.ExitCode | Should -Be 0
+            @($Run.Changes | ForEach-Object { $_.Command + " " + $_.Target }) | Should -Be @("New-ADGroup Solo")
+        }
+        It "reads an empty section as no entries" {
+            $Run = Invoke-OZOScript '{"ADGroups":[]}'
+            $Run.ExitCode | Should -Be 0
+            $Run.Changes.Count | Should -Be 0
+            @($Run.Log | ForEach-Object { $_.Message }) | Should -Contain "No objects were processed."
+        }
+    }
+
     Context "Users" {
         It "creates a user whose UPN uses the domain's DNS name" {
             $Run = Invoke-OZOScript @{ ADUsers = @((New-OZOTestUser)) }

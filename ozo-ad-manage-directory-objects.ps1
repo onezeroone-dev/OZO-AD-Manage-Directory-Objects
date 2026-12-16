@@ -1,8 +1,8 @@
 #Requires -Version 5.1
-#Requires -Modules ActiveDirectory,GroupPolicy,@{ModuleName="ImportExcel";ModuleVersion="7.8.10"},@{ModuleName="OZO";ModuleVersion="1.9.1"},@{ModuleName="OZOLogger";ModuleVersion="1.2.1"}
+#Requires -Modules ActiveDirectory,GroupPolicy,@{ModuleName="ImportExcel";ModuleVersion="7.8.10"},@{ModuleName="OZO";ModuleVersion="1.10.0"},@{ModuleName="OZOLogger";ModuleVersion="1.2.1"},@{ModuleName="OZOStrings";ModuleVersion="1.5.0"}
 
 <#PSScriptInfo
-    .VERSION 1.0.0
+    .VERSION 1.0.1
     .GUID 87eaa283-5e8b-4265-a025-ce1f5791491b
     .AUTHOR Andy Lievertz <alievertz@onezeroone.dev>
     .COMPANYNAME One Zero One
@@ -60,7 +60,7 @@
     .LINK
     https://github.com/onezeroone-dev/OZO-AD-Manage-Directory-Objects/blob/main/README.md
     .NOTES
-    Requires Windows PowerShell 5.1; PowerShell 7 refuses to run this script, because it can't find the GroupPolicy module. Also requires the ActiveDirectory and GroupPolicy modules, which are part of the Remote Server Administration Tools, and the ImportExcel (7.8.10 or later), OZO (1.9.1 or later) and OZOLogger (1.2.1 or later) modules. Run it as a user with rights to create these objects in the domain, and to delete users. All the Active Directory and Group Policy work in a run goes to one domain controller.
+    Requires Windows PowerShell 5.1; PowerShell 7 refuses to run this script, because it can't find the GroupPolicy module. Also requires the ActiveDirectory and GroupPolicy modules, which are part of the Remote Server Administration Tools, and the ImportExcel (7.8.10 or later), OZO (1.10.0 or later), OZOLogger (1.2.1 or later) and OZOStrings (1.5.0 or later) modules. Run it as a user with rights to create these objects in the domain, and to delete users. All the Active Directory and Group Policy work in a run goes to one domain controller.
 
     The configuration file holds passwords as plain text, and whoever can change it can use your domain rights. Keep it in a folder that only administrators can open (other users can read the script's own folder when the script is installed for all users), delete it after the run, and never commit it to source control. The script never writes a password to its log, messages or report, and reads the file in a way that PowerShell's module logging doesn't record. After an Invalid JSON error, close the PowerShell window before you share anything from it, because Windows PowerShell keeps the file's text in $Error. The Excel report holds no passwords, but it maps your directory, so treat it as sensitive.
 
@@ -106,7 +106,7 @@ Class OZOADObject {
         $this.Server       = $Server
         $this.ScriptCmdlet = $ScriptCmdlet
     }
-    # METHODS: GetValue method; returns the value of a key, or null if the key is missing, because strict mode throws on a missing property
+    # METHODS: GetValue method; returns the value of a key, or null if the key is missing, because strict mode throws on a missing property; a method, not OZO's Get-OZOPropertyValue, because PowerShell's module logging records what is bound to a command's parameters, and a user's entry holds its password
     Static [Object] GetValue([Object]$Entry,[String]$Key) {
         # Determine if the entry is null
         If ($null -eq $Entry) {
@@ -926,16 +926,6 @@ Class OZOMain {
         # Return
         return $Return
     }
-    # METHODS: GetCellText method; returns text that is safe to write to a cell, because ImportExcel writes text that starts with an equals sign as a formula
-    Static [String] GetCellText([String]$Text) {
-        # Determine if the text starts with an equals sign
-        If ($Text.StartsWith("=",[System.StringComparison]::Ordinal) -eq $true) {
-            # Text starts with an equals sign; return it with an apostrophe before it
-            return ("'" + $Text)
-        }
-        # Return
-        return $Text
-    }
     # METHODS: Report method
     Hidden [Void] Report() {
         # Get all the objects
@@ -962,8 +952,8 @@ Class OZOMain {
         )
         # Iterate over the worksheets
         ForEach ($Worksheet in $Worksheets) {
-            # Get the rows of this worksheet
-            $Worksheet["Rows"] = @($Worksheet.Objects | Select-Object -Property @{Name=$Worksheet.Column;Expression={[OZOMain]::GetCellText($_.Name)}},Success,@{Name="Messages";Expression={[OZOMain]::GetCellText($_.Messages -Join "; ")}})
+            # Get the rows of this worksheet; ConvertTo-OZOExcelLiteral wraps text that would start a formula in a StringBuilder, which Export-Excel writes as plain text with the same visible text (CWE-1236), and the name is cast to text first, so a missing name is still an empty cell
+            $Worksheet["Rows"] = @($Worksheet.Objects | Select-Object -Property @{Name=$Worksheet.Column;Expression={(ConvertTo-OZOExcelLiteral -Value ([String]$_.Name))}},Success,@{Name="Messages";Expression={(ConvertTo-OZOExcelLiteral -Value ($_.Messages -Join "; "))}})
         }
         # Try to write the report
         Try {
@@ -1045,10 +1035,8 @@ If ($null -ne $ozoMain -And $PassThru -eq $true) {
 }
 # Determine if the process failed
 If ($null -eq $ozoMain -Or $ozoMain.Success -eq $false) {
-    # Process failed; get the first script named on the command line, which is the script that this PowerShell process was started to run, if any
-    [String] $startedScript = ([Environment]::GetCommandLineArgs() | Where-Object { $_ -Like "*.ps1" } | Select-Object -First 1)
-    # Determine if it is this script and the process was not started with -NoExit
-    If ($startedScript -Match ('(^|[\\/])' + [Regex]::Escape((Split-Path -Path $PSCommandPath -Leaf)) + '$') -And @([Environment]::GetCommandLineArgs() | Where-Object { $_ -Match '^[-/]+noe' }).Count -eq 0) {
+    # Process failed; determine if this PowerShell process was started to run this script with -File, and not with -NoExit
+    If ((Test-OZOProcessScript -ScriptPath $PSCommandPath) -eq $true) {
         # Process was started to run this script; set its exit code, because loading ImportExcel through #Requires makes PowerShell ignore the code given to exit
         $Host.SetShouldExit(1)
     }

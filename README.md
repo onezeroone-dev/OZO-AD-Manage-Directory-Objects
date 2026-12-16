@@ -12,13 +12,13 @@ For each entry in the configuration, the script records whether it succeeded in 
 - A computer that's joined to the domain, and an account with rights to create each kind of object in the configuration. Creating users also needs the right to delete users, because the script [removes an account that it can't finish](#users-and-passwords).
 - Windows PowerShell 5.1. PowerShell 7 refuses to run the script, because it can't find the _GroupPolicy_ module.
 - The _ActiveDirectory_ and _GroupPolicy_ modules, which are part of the [Remote Server Administration Tools](https://learn.microsoft.com/troubleshoot/windows-server/system-management-components/remote-server-administration-tools).
-- The _ImportExcel_ (7.8.10 or later), _OZO_ (1.9.1 or later) and _OZOLogger_ (1.2.1 or later) modules.
+- The _ImportExcel_ (7.8.10 or later), _OZO_ (1.10.0 or later), _OZOLogger_ (1.2.1 or later) and _OZOStrings_ (1.5.0 or later) modules.
 
 ## Installation
 This script and the last three modules are published to the [PowerShell Gallery](https://learn.microsoft.com/powershell/gallery/overview). In an Administrator PowerShell session, run:
 
 ```powershell
-Install-Module -Name ImportExcel, OZO, OZOLogger
+Install-Module -Name ImportExcel, OZO, OZOLogger, OZOStrings
 Install-Script -Name ozo-ad-manage-directory-objects
 ```
 
@@ -156,7 +156,7 @@ Passwords that never expire suit labs and service accounts, not people's account
 ### Excel report
 The script writes an Excel (.xlsx) report to `OutDir`, with one worksheet for each kind of object. Each row shows an object's name, whether it succeeded, and any messages. If the report can't be written, the result of every entry is logged instead.
 
-Excel treats text that starts with an equals sign (`=`) as a formula, so the script puts an apostrophe (`'`) before it.
+Excel treats text that starts with an equals sign (`=`), a plus sign (`+`), a minus sign (`-`), an at sign (`@`), a tab or a carriage return as a formula or a number, so the script writes such text as plain text: the cell shows exactly the original text.
 
 ### Result objects
 With `-PassThru`, the script also writes one `OZOADObjectResult` object to the pipeline for each entry, with the properties `ObjectType`, `Name`, `Success` and `Messages`.

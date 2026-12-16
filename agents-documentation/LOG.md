@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-16 Function consolidation, Phase 2 (1.0.1)
+
+- Agents: Pshelly (briefed by the consultant)
+- Replaced `GetCellText` (apostrophe before `=`) and the inline `-File` test with OZOStrings 1.5.0 `ConvertTo-OZOExcelLiteral` and OZO 1.10.0 `Test-OZOProcessScript`; `#Requires` OZO 1.10.0 and OZOStrings 1.5.0 (new). Report cells change (decision 6, CHANGELOG).
+- Kept `GetValue`: the switch to `Get-OZOPropertyValue` (all 24 sites, with `@((...))` in `GetList`) matched the old values in every shape but leaked passwords into parameter binding (module logging); the password trace tests caught it. Decision handed back.
+- Tests: dev-module functions copied into the fakes by AST; `#Requires` child tests (OZO 1.9.1, OZOStrings 1.4.0, none) that skip only if a qualifying copy is in a folder the child really searches; real-module runs; real ImportExcel test; fake `Export-Excel` records cells as 7.8.10 writes them, plus `Literals`; multi-valued JSON pins (fail with bare `@(Get-OZOPropertyValue ...)`). 222 passed, 9 skipped on 7 and 5.1; 231 with ImportExcel. PSScriptAnalyzer clean.
+
 ## 2026-12-10
 
 - Agents: consultant

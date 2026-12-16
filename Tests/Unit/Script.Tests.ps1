@@ -37,7 +37,7 @@ AfterAll {
 Describe "Safeguards" {
     It "calls no command that is neither a fake nor an allowed built-in" {
         $Fakes = @($script:OZOTestModules.Values | ForEach-Object { $_ })
-        $BuiltIns = @("ForEach-Object", "Format-Table", "Get-Command", "Get-Content", "Get-Location", "Join-Path", "Out-Host", "Out-Null", "Resolve-Path", "Select-Object", "Set-StrictMode", "Split-Path", "Test-Path", "Where-Object")
+        $BuiltIns = @("ForEach-Object", "Format-Table", "Get-Command", "Get-Content", "Get-Location", "Join-Path", "Out-Host", "Out-Null", "Resolve-Path", "Select-Object", "Set-StrictMode", "Test-Path", "Where-Object")
         $Called = @($script:CommandAsts | ForEach-Object { $_.GetCommandName() } | Sort-Object -Unique)
         $Called.Count | Should -BeGreaterThan 10
         @($Called | Where-Object { $Fakes -notcontains $_ -and $BuiltIns -notcontains $_ }) | Should -BeNullOrEmpty
@@ -67,9 +67,21 @@ Describe "Script file" {
         $Content | Should -Not -Match '[^\x20-\x7E\r\n]'
         $Content | Should -Not -Match '(?<!\r)\n|\r(?!\n)'
     }
-    It "keeps its GUID and is version 1.0.0" {
+    It "keeps its GUID and is version 1.0.1" {
         $script:Text | Should -Match '(?m)^    \.GUID 87eaa283-5e8b-4265-a025-ce1f5791491b\r?$'
-        $script:Text | Should -Match '(?m)^    \.VERSION 1\.0\.0\r?$'
+        $script:Text | Should -Match '(?m)^    \.VERSION 1\.0\.1\r?$'
+    }
+    It "uses the modules' functions instead of its own copies of them, except GetValue" {
+        $Methods = @($script:Ast.FindAll({ Param ($Node) $Node -is [System.Management.Automation.Language.FunctionMemberAst] }, $true) | ForEach-Object { $_.Name })
+        $Methods | Should -Not -Contain "GetCellText"
+        $script:Text | Should -Not -Match 'GetCommandLineArgs'
+        # [1.0.1] GetValue stays a class method: Get-OZOPropertyValue would bind each user's entry, password included, to a parameter, which module logging records (the password tests below fail with it)
+        $Methods | Should -Contain "GetValue"
+        @($script:CommandAsts | Where-Object { $_.GetCommandName() -eq "Get-OZOPropertyValue" }).Count | Should -Be 0
+        @($script:CommandAsts | Where-Object { $_.GetCommandName() -eq "Test-OZOProcessScript" } | ForEach-Object { $_.Extent.Text }) | Should -Be @('Test-OZOProcessScript -ScriptPath $PSCommandPath')
+        @($script:CommandAsts | Where-Object { $_.GetCommandName() -eq "ConvertTo-OZOExcelLiteral" }).Count | Should -Be 2
+        # The script still sets the exit code itself, which a module function must not do
+        $script:Text | Should -Match '\$Host\.SetShouldExit\(1\)'
     }
     It "has the copyright line" {
         $script:Text | Should -Match ('(?m)^    \.COPYRIGHT ' + [Regex]::Escape('Copyright (C) 2025-2026 Andy Lievertz. Released under the GNU General Public License, version 2 only (GPL-2.0-only).') + '\r?$')
@@ -77,10 +89,10 @@ Describe "Script file" {
     It "requires Windows PowerShell 5.1 and the modules it uses, and nothing else" {
         $script:Ast.ScriptRequirements.RequiredPSVersion | Should -Be ([Version]"5.1")
         $Modules = @($script:Ast.ScriptRequirements.RequiredModules | Sort-Object -Property Name | ForEach-Object { ($_.Name + " " + $_.Version).Trim() })
-        $Modules -join "," | Should -Be "ActiveDirectory,GroupPolicy,ImportExcel 7.8.10,OZO 1.9.1,OZOLogger 1.2.1"
+        $Modules -join "," | Should -Be "ActiveDirectory,GroupPolicy,ImportExcel 7.8.10,OZO 1.10.0,OZOLogger 1.2.1,OZOStrings 1.5.0"
         # Every version is a minimum, so a newer module is fine
         @($script:Ast.ScriptRequirements.RequiredModules | Where-Object { $null -ne $_.RequiredVersion -or $null -ne $_.MaximumVersion }).Count | Should -Be 0
-        @($script:Text -split '\r?\n' | Where-Object { $_ -like "#Requires*" }) | Should -Be @('#Requires -Version 5.1', '#Requires -Modules ActiveDirectory,GroupPolicy,@{ModuleName="ImportExcel";ModuleVersion="7.8.10"},@{ModuleName="OZO";ModuleVersion="1.9.1"},@{ModuleName="OZOLogger";ModuleVersion="1.2.1"}')
+        @($script:Text -split '\r?\n' | Where-Object { $_ -like "#Requires*" }) | Should -Be @('#Requires -Version 5.1', '#Requires -Modules ActiveDirectory,GroupPolicy,@{ModuleName="ImportExcel";ModuleVersion="7.8.10"},@{ModuleName="OZO";ModuleVersion="1.10.0"},@{ModuleName="OZOLogger";ModuleVersion="1.2.1"},@{ModuleName="OZOStrings";ModuleVersion="1.5.0"}')
     }
     It "lists only the modules that aren't on the PowerShell Gallery as external, or Install-Script wouldn't install the others" {
         $script:Text | Should -Match '(?m)^    \.EXTERNALMODULEDEPENDENCIES ActiveDirectory,GroupPolicy\r?$'
@@ -91,7 +103,8 @@ Describe "Script file" {
         $Binding.Extent.Text | Should -Not -Match 'ConfirmImpact'
     }
     It "passes -ErrorAction Stop to every fake command that can fail, so Catch sees non-terminating errors" {
-        $Checked = @($script:OZOTestModules.Values | ForEach-Object { $_ } | Where-Object { @("New-OZOLogger", "Get-OZO8601Date") -notcontains $_ })
+        # The module functions that only compute (Get-OZO8601Date, Test-OZOProcessScript, ConvertTo-OZOExcelLiteral) and the logger's constructor aren't checked
+        $Checked = @($script:OZOTestModules.Values | ForEach-Object { $_ } | Where-Object { @("New-OZOLogger", "Get-OZO8601Date", "Test-OZOProcessScript", "ConvertTo-OZOExcelLiteral") -notcontains $_ })
         $Calls = @($script:CommandAsts | Where-Object { $Checked -contains $_.GetCommandName() })
         $Calls.Count | Should -BeGreaterOrEqual $Checked.Count
         ForEach ($Call in $Calls) { $Call.Extent.Text | Should -Match '-ErrorAction Stop' }
@@ -556,12 +569,39 @@ Describe "Process" {
             $global:OZOTestState.Failures["New-ADGroup"] = '=HYPERLINK("http://example.com")'
             $global:OZOTestState.Failures["Get-ADComputer"] = "lookup"
             $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = '=1+1'; Path = "DC=x"; Scope = 1 }); ADComputers = @(@{ ComputerName = "a=b"; Path = "DC=x" }) } @{ PassThru = $true }
-            $Run.Sheets["Groups"][0]."Group Name" | Should -BeExactly "'=1+1"
+            # [1.0.1] The cell shows the text itself, with no apostrophe in front, because ConvertTo-OZOExcelLiteral passes it to Export-Excel as a StringBuilder; the fake records a bare string starting with = as a formula object
+            $Run.Sheets["Groups"][0]."Group Name" | Should -BeOfType [String]
+            $Run.Sheets["Groups"][0]."Group Name" | Should -BeExactly "=1+1"
+            $Run.Literals["Groups"] | Should -Contain "=1+1"
             $Run.Sheets["Computers"][0]."Computer Name" | Should -BeExactly "a=b"
+            $Run.Literals["Computers"] | Should -Not -Contain "a=b"
             @($Run.Output | ForEach-Object { $_.Name }) | Should -Be @("a=b", "=1+1")
             $Exports = @($Run.Calls | Where-Object { $_.Command -eq "Export-Excel" })
             $Exports.Count | Should -Be 6
             @($Exports | Where-Object { $_.Parameters["NoHyperLinkConversion"] -ne "*" }).Count | Should -Be 0
+        }
+        It "[1.0.1] writes a name that starts with <Label> as plain text, which version 1.0.0 didn't guard" -ForEach @(
+            @{ Label = "a plus sign"; Text = "+1+1" }
+            @{ Label = "a minus sign"; Text = "-5" }
+            @{ Label = "an at sign"; Text = "@SUM(A1)" }
+            @{ Label = "a tab"; Text = "`t5" }
+            @{ Label = "a carriage return"; Text = "`r5" }
+        ) {
+            $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = $Text; Path = "DC=x"; Scope = 1 }) } @{ PassThru = $true }
+            $Run.ExitCode | Should -Be 0
+            $Run.Sheets["Groups"].Count | Should -Be 1
+            $Run.Sheets["Groups"][0]."Group Name" | Should -BeOfType [String]
+            $Run.Sheets["Groups"][0]."Group Name" | Should -BeExactly $Text
+            $Run.Literals["Groups"] | Should -Contain $Text
+            $Run.Output[0].Name | Should -BeExactly $Text
+        }
+        It "[1.0.1] keeps an ordinary name, a missing name and the Success column as they were" {
+            $Run = Invoke-OZOScript @{ ADGroups = @(@{ Name = "Staff"; Path = "DC=x"; Scope = 1 }); ADComputers = @(@{ Path = "DC=x" }) }
+            $Run.Sheets["Groups"][0]."Group Name" | Should -BeExactly "Staff"
+            $Run.Sheets["Groups"][0].Success | Should -BeOfType [Boolean]
+            # A missing name was an empty string in 1.0.0, and still is
+            $Run.Sheets["Computers"][0]."Computer Name" | Should -BeExactly ""
+            @($Run.Literals.Values | ForEach-Object { $_ }).Count | Should -Be 0
         }
         It "writes nothing to the pipeline by default" {
             (Invoke-OZOScript $script:Everything).Output.Count | Should -Be 0
@@ -821,5 +861,48 @@ Describe "Child process" {
         $Run = Invoke-OZOChild @{ ADGroups = @(@{ Name = "A"; Path = "DC=x"; Scope = 1 }) } -DefaultConfiguration
         $Run.ExitCode | Should -Be 0 -Because $Run.Text
         $Run.Changes | Should -Be @("New-ADGroup|A")
+    }
+}
+
+Describe "Exit codes with -File, for the modules in #Requires" {
+    BeforeEach {
+        Reset-OZOTestState
+    }
+    It "exits with 1, without running, when <Label>" -ForEach @(
+        @{ Label = "OZO is 1.9.1, older than 1.10.0"; Without = @(); Version = @{ OZO = "1.9.1" }; Name = "OZO" }
+        @{ Label = "OZOStrings is 1.4.0, older than 1.5.0"; Without = @(); Version = @{ OZOStrings = "1.4.0" }; Name = "OZOStrings" }
+        @{ Label = "OZOStrings isn't installed"; Without = @("OZOStrings"); Version = @{}; Name = "OZOStrings" }
+    ) {
+        $Root = New-OZOTestModuleRoot -Without $Without -Version $Version
+        $ModulePath = Get-OZOTestModulePath -Folder $Root
+        # A copy that meets the minimum in any folder the child searches (Windows PowerShell 5.1 adds Program Files) would answer #Requires instead
+        $Qualifying = @(Get-OZOQualifyingModule -ModulePath $ModulePath -Except $Root)
+        If ($Qualifying.Count -gt 0) { Set-ItResult -Skipped -Because ("a copy that meets the minimum is installed where the child process looks: " + ($Qualifying -join ", ")) }
+        $Run = Invoke-OZOChild '{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1}]}' -ModulePath $ModulePath
+        $Run.ExitCode | Should -Be 1
+        # No fake was called, because PowerShell refused to start the script
+        $Run.Calls.Count | Should -Be 0
+        $Run.Files.Count | Should -Be 0
+        $Run.Text | Should -Match ("\b" + $Name + "\b")
+    }
+    It "runs, with the same module path and all the fakes, so the tests above can fail" {
+        $Root = New-OZOTestModuleRoot
+        $Run = Invoke-OZOChild '{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1}]}' -ModulePath (Get-OZOTestModulePath -Folder $Root)
+        $Run.ExitCode | Should -Be 0 -Because $Run.Text
+        $Run.Changes | Should -Be @("New-ADGroup|A")
+    }
+    It "runs with the real OZO and OZOStrings from their development repositories, and exits with <Code> when <Label>" -ForEach @(
+        @{ Label = "every entry succeeds"; Json = '{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1,"Groups":["P1","P2"]},{"Name":"P1","Path":"DC=x","Scope":1},{"Name":"P2","Path":"DC=x","Scope":1}]}'; State = @{}; Code = 0 }
+        @{ Label = "an entry fails"; Json = '{"ADGroups":[{"Name":"A","Path":"DC=x"}]}'; State = @{}; Code = 1 }
+        @{ Label = "the report can't be written"; Json = '{"ADGroups":[{"Name":"A","Path":"DC=x","Scope":1}]}'; State = @{ Failures = @{ "Export-Excel" = "disk full" } }; Code = 1 }
+        @{ Label = "the configuration is invalid"; Json = '{ not json'; State = @{}; Code = 1 }
+    ) {
+        $Fakes = New-OZOTestModuleRoot -Without "OZO", "OZOStrings"
+        $Real = @("OZO", "OZOStrings" | ForEach-Object { Split-Path -Path (Split-Path -Path (Get-OZODevModulePath -Name $_) -Parent) -Parent })
+        $Run = Invoke-OZOChild $Json -State $State -ModulePath (Get-OZOTestModulePath -Folder (@($Fakes) + $Real))
+        $Run.ExitCode | Should -Be $Code -Because $Run.Text
+        # Canary: the fake directory answered, so the script ran against the fakes of the other modules
+        $Run.Calls | Should -Contain "Get-ADDomain|"
+        If ($Code -eq 0) { @($Run.Changes | Where-Object { $_ -like "Add-ADGroupMember|*" }) | Should -Be @("Add-ADGroupMember|P1<A", "Add-ADGroupMember|P2<A") }
     }
 }

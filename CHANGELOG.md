@@ -2,6 +2,8 @@
 
 |Date|Version|Comment|
 |----|-------|-------|
+|2026-Dec-16|1.0.1|Changed: the script now uses shared functions from the One Zero One modules instead of its own copies: `Test-OZOProcessScript` from OZO and `ConvertTo-OZOExcelLiteral` from OZOStrings. New prerequisite: the OZOStrings module, version 1.5.0 or later; the minimum OZO version is now 1.10.0.|
+|2026-Dec-16|1.0.1|Changed (report cells): text that starts with `=` is no longer written with an apostrophe in front of it; the cell now shows exactly the original text, as plain text. Text that starts with `+`, `-`, `@`, a tab or a carriage return is now also written as plain text, so it is never run as a formula or turned into a number. The `-PassThru` objects, exit codes and log messages are unchanged.|
 |2026-Dec-10|1.0.0|Upgrading: the script exits with code 1 if the configuration or the environment is invalid, any entry fails, a default object can't be moved, or the report can't be written. Earlier versions reported most failures only in the log or the report, so check any scheduled task or script that runs this one.|
 |2026-Dec-10|1.0.0|Upgrading: the example configuration's passwords are now empty. The ones in 0.0.1 and 0.0.2 are public; change the password of any account that you created with one.|
 |2026-Dec-10|1.0.0|Upgrading: new users' user principal names use the domain's DNS name (`user@contoso.com`). Earlier versions used its short name (`user@contoso`); existing users aren't changed.|
