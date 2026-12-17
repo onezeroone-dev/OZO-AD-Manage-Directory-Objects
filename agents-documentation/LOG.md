@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-17 (Contesta: pre-publication re-run at `eb80b37`; green)
+
+- Agents: Contesta. Code and tests not edited. Sibling dev modules: OZO-PowerShell-Module `ae7fc37`, OZOStrings-PowerShell-Module `ae1c814` (D12 guard), both `development`.
+- Official run, unelevated, the documented commands from the repo root, with ImportExcel 7.8.10 (saved, not installed, in `%LOCALAPPDATA%\Temp\ozo-importexcel-scratch`) added to `PSModulePath`: **262 passed on Windows PowerShell 5.1.26100.10248 and PowerShell 7.6.11** (Pester 6.2.0, Windows 11 10.0.26300), exit 0, none skipped. All 32 real-ImportExcel tests ran.
+- Refusal: with only OZO 1.9.1 and OZOStrings 1.4.0 installed, the `#Requires` exit-code tests (`Tests/Unit/Script.Tests.ps1:880`) ran (none skipped) and passed.
+
 ## 2026-12-16 (README: module logging verified)
 
 - Agents: Commela
