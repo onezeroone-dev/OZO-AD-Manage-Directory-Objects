@@ -1,5 +1,9 @@
 # Status: resume here
 
+**Released: v1.0.1** (2026-12-18, PR #4, merge `ca908d4`, https://github.com/onezeroone-dev/OZO-AD-Manage-Directory-Objects/releases/tag/v1.0.1),
+consolidation Phase 4. Not yet on the PowerShell Gallery when written: the
+human publishes with OZO-Publish-PowerShell 2.0.2, then the consultant verifies.
+
 **1.0.1 on `development` (2026-12-16, not released):** Phase 2 of the Orchestrator function consolidation (`~/Git/Orchestrator/claude/plans/orchestrator-function-consolidation-plan-1.md`). The script uses OZO 1.10.0 `Test-OZOProcessScript` and OZOStrings 1.5.0 `ConvertTo-OZOExcelLiteral` (a new prerequisite); report cells change (no apostrophe; `+ - @`, tab, CR now guarded); see CHANGELOG 1.0.1 and LOG.md. **Open, for the consultant and the human:** `[OZOADObject]::GetValue` was *not* switched to `Get-OZOPropertyValue`, against the consultant's decision, because binding a user entry to `-InputObject` puts its password in the parameter binding that module logging records (D6); the two password trace tests fail with the switch. Tests: 222 passed, 9 skipped (ImportExcel not installed) on 7 and 5.1; 231 with ImportExcel. Next: that decision; Contesta audit; AD lab check of the report cells (Phase 3); release after OZO 1.10.0 and OZOStrings 1.5.0 are on the Gallery; Commela for README and help wording.
 
 Last handoff: 2026-12-10
