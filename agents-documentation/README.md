@@ -45,8 +45,8 @@ Agents who have worked on this project. Each handoff adds anyone new.
 Commela builds the root README credits from this list.
 
 - Claude (consultant): planning, coordination, lab runs
-- Pshelly: the 1.0.0 rewrite and the test suite
-- PaulBlart: the security review and its recheck
-- Commela: the 1.0.0 documentation
+- Pshelly: the 1.0.0 rewrite and the test suite, and the 1.0.1 switch to the OZO and OZOStrings module functions with its tests
+- PaulBlart: the security review and its recheck; asked for the test against the real ImportExcel (1.0.1)
+- Commela: the 1.0.0 documentation and the 1.0.1 wording pass
 - Lawra: the licensing, trademark and privacy review
-- Contesta: the test audit
+- Contesta: the test audits of 1.0.0 and 1.0.1

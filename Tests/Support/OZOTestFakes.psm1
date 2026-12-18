@@ -3,6 +3,10 @@
 # The commands work on $global:OZOTestState, an in-memory directory. In a child process, they load it from the JSON
 # file named by the environment variable OZO_TEST_STATE. Calling a function while the module loads, as the real
 # ImportExcel does, also makes PowerShell ignore the script's exit code; the child process tests rely on that.
+# The fake Export-Excel records each cell as the real one (ImportExcel 7.8.10) writes it: a string starting with = becomes
+# an object with Formula, a well-formed absolute URI an object with Hyperlink (unless NoHyperLinkConversion is *), a
+# number-like string a number, and any other object that isn't a value type, such as the StringBuilder that
+# ConvertTo-OZOExcelLiteral returns, the text of its ToString(); the texts of those objects are also recorded in Literals.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Five fake modules share one fake directory with the tests; it is removed in AfterAll.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'The fakes accept -WhatIf and -Confirm as the real commands do, and change nothing real.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'The fakes declare the real parameters so that a misspelt one fails to bind.')]
@@ -30,6 +34,7 @@ Function New-OZOTestState {
         Calls     = [System.Collections.Generic.List[PSCustomObject]]::new()
         Log       = [System.Collections.Generic.List[PSCustomObject]]::new()
         Sheets    = @{}
+        Literals  = @{}
         Container = @()
         SafeRoot  = $null
         CallFile  = $null
@@ -227,6 +232,16 @@ Function New-GPLink {
 }
 
 # ImportExcel
+# ConvertTo-OZOTestCell function; private; returns a cell value as the real Export-Excel (ImportExcel 7.8.10, Public/Export-Excel.ps1) would write it, in the same order of checks; -notcontains, because -ne on an array filters it
+Function ConvertTo-OZOTestCell ($Value, [String[]]$NoHyperLinkConversion) {
+    If ($null -eq $Value -or $Value -is [System.ValueType]) { return $Value }
+    If ($Value -isnot [String]) { return $Value.ToString() }
+    If ($Value.Length -gt 0 -and $Value[0] -eq '=') { return [PSCustomObject]@{ Formula = ($Value -replace '^=', '') } }
+    If (@($NoHyperLinkConversion) -notcontains '*' -and [System.Uri]::IsWellFormedUriString($Value, [System.UriKind]::Absolute)) { return [PSCustomObject]@{ Hyperlink = $Value } }
+    $Number = $null
+    If ($Value -match '\d' -and [Double]::TryParse($Value, [System.Globalization.NumberStyles]::Any, [System.Globalization.NumberFormatInfo]::CurrentInfo, [Ref]$Number)) { return $Number }
+    return $Value
+}
 Function Export-Excel {
     [CmdletBinding()] Param ([Parameter(ValueFromPipeline = $true)]$InputObject, [String]$WorksheetName, [String]$Path, [String[]]$NoHyperLinkConversion)
     Begin {
@@ -237,7 +252,19 @@ Function Export-Excel {
     }
     Process { If ($null -ne $InputObject) { $Rows.Add($InputObject) } }
     End {
-        $global:OZOTestState.Sheets[$WorksheetName] = $Rows.ToArray()
+        # Record each row cell by cell, as the real one writes it, and the text of each cell that arrived as an object rather than a string or a value, such as a StringBuilder, which the real one writes as plain text whatever it starts with
+        $Literals = [System.Collections.Generic.List[String]]::new()
+        $Cells = [System.Collections.Generic.List[Object]]::new()
+        ForEach ($InputRow in $Rows) {
+            $Row = [Ordered]@{}
+            ForEach ($Property in $InputRow.PSObject.Properties) {
+                If ($null -ne $Property.Value -and $Property.Value -isnot [String] -and $Property.Value -isnot [System.ValueType]) { $Literals.Add($Property.Value.ToString()) }
+                $Row[$Property.Name] = ConvertTo-OZOTestCell -Value $Property.Value -NoHyperLinkConversion $NoHyperLinkConversion
+            }
+            $Cells.Add([PSCustomObject]$Row)
+        }
+        $global:OZOTestState.Sheets[$WorksheetName] = $Cells.ToArray()
+        $global:OZOTestState.Literals[$WorksheetName] = $Literals.ToArray()
         If ($global:OZOTestState.NoReport -eq $false) { ConvertTo-Json -InputObject $global:OZOTestState.Sheets -Depth 5 | Set-Content -LiteralPath $Path -Confirm:$false }
     }
 }

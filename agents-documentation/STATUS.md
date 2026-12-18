@@ -1,14 +1,15 @@
 # Status: resume here
 
-Last handoff: 2026-12-09 (third session)
+**1.0.1 on `development` (2026-12-16, not released):** Phase 2 of the Orchestrator function consolidation (`~/Git/Orchestrator/claude/plans/orchestrator-function-consolidation-plan-1.md`). The script uses OZO 1.10.0 `Test-OZOProcessScript` and OZOStrings 1.5.0 `ConvertTo-OZOExcelLiteral` (a new prerequisite); report cells change (no apostrophe; `+ - @`, tab, CR now guarded); see CHANGELOG 1.0.1 and LOG.md. **Open, for the consultant and the human:** `[OZOADObject]::GetValue` was *not* switched to `Get-OZOPropertyValue`, against the consultant's decision, because binding a user entry to `-InputObject` puts its password in the parameter binding that module logging records (D6); the two password trace tests fail with the switch. Tests: 222 passed, 9 skipped (ImportExcel not installed) on 7 and 5.1; 231 with ImportExcel. Next: that decision; Contesta audit; AD lab check of the report cells (Phase 3); release after OZO 1.10.0 and OZOStrings 1.5.0 are on the Gallery; Commela for README and help wording.
 
-**1.0.0 is ready for `merge-release`.** The human has answered every
-question (DECISIONS.md D7). Contesta: **green and sound, 197/197** on
-PowerShell 7 and Windows PowerShell 5.1. PaulBlart and Lawra: clear to
-release. Commela's documentation is done. Proven on the lab DC. Release it
-together with
-[OZO-AD-Manage-Delegations](https://github.com/onezeroone-dev/OZO-AD-Manage-Delegations)
-1.0.0.
+Last handoff: 2026-12-10
+
+**[1.0.0](https://github.com/onezeroone-dev/OZO-AD-Manage-Directory-Objects/releases/tag/v1.0.0) is released**, on GitHub and the PowerShell
+Gallery (2026-12-10). The Gallery package was verified against the tag, the old
+Gallery versions are unlisted, and the
+[Unified AD JSON Schema page](https://onezeroone.dev/ozo-unified-ad-json-schema/)
+matches this version. Contesta: green and sound, 197/197 on PowerShell 7 and
+5.1. This release cycle is finished.
 
 ## Blocker
 
@@ -16,19 +17,14 @@ None.
 
 ## Next steps
 
-1. `merge-release`, **this repo first**: the Delegations README links to this
-   repo's example on `main`. Set the CHANGELOG's 1.0.0 dates (2026-Dec-09) to
-   the release date. Merge and tag on GitHub before publishing, because the
-   Gallery page links to `main`.
-2. The human publishes with OZO-Publish-PowerShell 2.0.0 (the Gallery has
-   0.0.1). Then update the Unified AD JSON Schema page on onezeroone.dev.
-3. The human, optional: the GitHub description ("users and groups") is out of
-   date; Lawra suggests "Creates Active Directory objects from a JSON
-   configuration file." The remote branch `password-expiry` can be deleted if
-   nothing on it is needed.
-4. OZO Lab raises its pins (the global project's STATUS).
-5. **1.1.0:** an opt-in key that makes new users change their password at
-   first logon (D7).
+1. **1.1.0, when the human wants it:** an opt-in key that makes new users
+   change their password at first logon (DECISIONS.md D7). When it's released,
+   the schema page needs the new key too.
+
+OZO Lab is raising its pins to 1.0.0
+(`~/Git/Orchestrator/claude/global-projects/ozo-lab/PINS.md`); nothing to do
+here unless a lab build finds a bug.
+
 
 ## Done but unverified
 

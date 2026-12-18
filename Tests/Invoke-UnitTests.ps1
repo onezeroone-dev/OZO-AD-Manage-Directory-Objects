@@ -2,7 +2,7 @@
     .SYNOPSIS
     Runs the OZO-AD-Manage-Directory-Objects unit tests.
     .DESCRIPTION
-    Imports Pester 5.5 or later explicitly, because Windows PowerShell 5.1 ships with Pester 3.4, then runs every test in the Tests\Unit folder. The unit tests replace the ActiveDirectory, GroupPolicy, ImportExcel, OZO and OZOLogger modules with fakes, so they need neither those modules nor a domain; they must not be run in an elevated session. Run the script in both PowerShell 7 and Windows PowerShell 5.1.
+    Imports Pester 5.5 or later explicitly, because Windows PowerShell 5.1 ships with Pester 3.4, then runs every test in the Tests\Unit folder. The unit tests replace the ActiveDirectory, GroupPolicy, ImportExcel, OZO, OZOLogger and OZOStrings modules with fakes, so they need neither those modules nor a domain; they must not be run in an elevated session. The fake OZO and OZOStrings modules hold the functions the script takes from them, copied unchanged from the development copies of those modules, which must be cloned beside this repository or in the folder named by OZO_DEV_MODULE_ROOT. ImportExcel.Tests.ps1 checks the real ImportExcel, and is skipped when it isn't installed. Run the script in both PowerShell 7 and Windows PowerShell 5.1.
 
     The script exits with 0 only when the whole run passed. Otherwise it exits with the number of failed tests, containers and blocks (at least 1), so a test file that fails to load also fails the run. It writes a warning naming each skipped test, with the reason given to Set-ItResult -Skipped -Because, if any; skipped tests don't change the exit code. It refuses to run in an elevated session, exiting with 1, so that a fake that fails to load has the least chance of reaching a real domain.
     .PARAMETER Output
@@ -26,6 +26,8 @@ If ((New-Object -TypeName Security.Principal.WindowsPrincipal -ArgumentList ([Se
     Write-Error -Message "Run the unit tests in a session that isn't elevated. They use fake modules and never need Administrator rights." -ErrorAction Continue
     exit 1
 }
+# Load the helper that names a test with its templates expanded
+. (Join-Path -Path $PSScriptRoot -ChildPath "Support\OZOTestRunner.ps1")
 # Import Pester 5.5 or later; Windows PowerShell 5.1 ships with Pester 3.4
 Import-Module -Name Pester -MinimumVersion 5.5.0 -ErrorAction Stop
 # Configure Pester to run the unit tests
@@ -44,8 +46,8 @@ ForEach ($Test in @($Result.Skipped | Where-Object { $null -ne $_ })) {
         # No reason; say so
         $Reason = "no reason given"
     }
-    # Warn, naming the test and the reason
-    Write-Warning -Message ("Skipped: " + $Test.ExpandedPath + " (" + $Reason + ")")
+    # Warn, naming the test and the reason; expand the test's templates, which Pester leaves in the name of a test that BeforeEach skips
+    Write-Warning -Message ("Skipped: " + (Get-OZOTestDisplayName -Test $Test) + " (" + $Reason + ")")
 }
 # Report the PowerShell and Pester versions in the verbose stream
 Write-Verbose -Message ("PowerShell " + $PSVersionTable.PSVersion + ", Pester " + (Get-Module -Name Pester).Version)
