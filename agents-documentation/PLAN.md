@@ -18,4 +18,4 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 
 | Plan file | Status | Notes |
 |---|---|---|
-| `plans/ozo-ad-manage-directory-objects-password-expiry-plan-1.md` | Selected | Approved by the human 2026-12-09, with D5 on top. |
+| `plans/ozo-ad-manage-directory-objects-password-expiry-plan-1.md` | Done 2026-12-10 | Approved by the human 2026-12-09, with D5 on top; released in 1.0.0. |

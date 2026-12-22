@@ -1,8 +1,9 @@
 # Plan: operator-controlled password expiry (variant 1)
 
-Status: **Draft.** Open questions answered by the human on 2026-12-03 (see
-"Decisions" at the end). Awaiting approval of the plan as revised.
-Branch: `password-expiry`.
+Status: **Done** 2026-12-10. Approved by the human 2026-12-09 with DECISIONS.md D5 on top, which moved the work into release 1.0.0 (not 0.1.0) and off the `password-expiry` branch; released in 1.0.0 (PLAN.md M2).
+
+Open questions answered by the human on 2026-12-03 (see "Decisions" at the
+end).
 
 ## Goal
 
